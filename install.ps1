@@ -88,6 +88,20 @@ Copy-Item (Join-Path $nm 'xterm\lib\xterm.js'), (Join-Path $nm 'xterm\css\xterm.
           (Join-Path $nm 'addon-fit\lib\addon-fit.js'), (Join-Path $nm 'addon-web-links\lib\addon-web-links.js') $vendor -Force
 [IO.File]::WriteAllText((Join-Path $Wallpaper 'config.js'), "window.HUD_CONFIG = { port: $($cfg.port), token: '$($cfg.token)' };", $utf8)
 
+# ---------------------------------------------------------------- 6b. local theme from a subscribed Workshop scene
+# Art/fonts are extracted from YOUR installed copy into wallpaper/themes (gitignored,
+# never uploaded). Currently: "Dark Girl | Clock | Audio Responsive | 4K".
+$steamRoot = (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
+$darkGirl = if ($steamRoot) { Join-Path $steamRoot 'steamapps\workshop\content\431960\3446801024' }
+$themeDir = Join-Path $Wallpaper 'themes\darkgirl'
+if ($darkGirl -and (Test-Path (Join-Path $darkGirl 'scene.pkg')) -and -not (Test-Path (Join-Path $themeDir 'bw.png'))) {
+  Step 'Extracting Dark Girl theme from your Workshop subscription'
+  & $Node (Join-Path $Companion 'tools\extract-theme.mjs') $darkGirl $themeDir `
+    'bw=materials/bw_2.tex' 'colored=materials/colored_2 copiar.tex' 'earring=materials/brinco.tex' `
+    'display=fonts/Anurati-Regular.otf' 'body=fonts/Quicksand-Bold.otf' 'label=fonts/workshop/3324419245/LEMONMILK-Regular.otf'
+  if ($LASTEXITCODE) { Write-Warning 'Theme extraction had errors' }
+}
+
 # ---------------------------------------------------------------- 7. copy into Wallpaper Engine
 if (-not $WallpaperEngineDir) {
   $candidates = @()
