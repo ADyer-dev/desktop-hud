@@ -6,12 +6,14 @@
 
 .PARAMETER NoStartup   Don't register the companion to start at logon.
 .PARAMETER NoStart     Don't (re)start the companion at the end.
+.PARAMETER Restart     Restart the companion even if its code is unchanged (ends all terminal sessions).
 .PARAMETER WallpaperEngineDir  Override WE install dir if auto-detect fails.
 .PARAMETER TerminalDir  Folder new terminals open in (default: the folder containing desktop-hud).
 #>
 param(
   [switch]$NoStartup,
   [switch]$NoStart,
+  [switch]$Restart,
   [string]$WallpaperEngineDir,
   [string]$TerminalDir
 )
@@ -49,13 +51,40 @@ if (-not (Test-Path (Join-Path $Companion 'node_modules\ws'))) {
 }
 
 # ---------------------------------------------------------------- 3. stop a running companion (frees the helper exe + port)
-$pidFile = Join-Path $Companion 'data\companion.pid'
+# the companion owns every terminal session, so stopping it ends them all. a re-run that only
+# touched the wallpaper (css/js/html) does not need that: the wallpaper reloads, reconnects and
+# replays the live sessions. so fingerprint everything the companion process runs from and
+# only restart when that changed (or -Restart). config.json is compared as parsed json so the
+# re-serialization in step 5 never counts as a change.
+function Get-CompanionStamp {
+  $parts = @($NodeVer)
+  $files = @(Get-ChildItem (Join-Path $Companion 'src') -Filter *.js -File | Sort-Object Name | ForEach-Object { $_.FullName })
+  $files += (Join-Path $Companion 'package-lock.json'), (Join-Path $Companion 'helper\HudHelper.cs')
+  foreach ($f in $files) { if (Test-Path $f) { $parts += (Get-FileHash $f -Algorithm SHA256).Hash } }
+  $c = Join-Path $Companion 'config.json'
+  if (Test-Path $c) {
+    $j = Get-Content $c -Raw | ConvertFrom-Json
+    $j.PSObject.Properties.Remove('calendar') # the companion applies calendar edits live
+    $parts += ($j | ConvertTo-Json -Depth 6 -Compress)
+  }
+  $sha = [Security.Cryptography.SHA256]::Create()
+  -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($parts -join '|')) | ForEach-Object { $_.ToString('x2') })
+}
+$pidFile   = Join-Path $Companion 'data\companion.pid'
+$stampFile = Join-Path $Companion 'data\companion.stamp'
+$running = $null
 if (Test-Path $pidFile) {
   $old = Get-Content $pidFile -ErrorAction SilentlyContinue
   $p = Get-Process -Id $old -ErrorAction SilentlyContinue
-  if ($p -and $p.ProcessName -eq 'node') { Step "Stopping running companion (pid $old)"; Stop-Process -Id $old -Force; Start-Sleep -Milliseconds 800 }
+  if ($p -and $p.ProcessName -eq 'node') { $running = $p }
 }
-Get-Process HudHelper -ErrorAction SilentlyContinue | Stop-Process -Force
+$KeepCompanion = [bool]($running -and -not $Restart -and (Test-Path $stampFile) -and ((Get-Content $stampFile -Raw).Trim() -eq (Get-CompanionStamp)))
+if ($KeepCompanion) {
+  Step 'Companion code unchanged - leaving it running (terminal sessions kept; -Restart forces)'
+} else {
+  if ($running) { Step "Stopping running companion (pid $($running.Id)) - terminal sessions end"; Stop-Process -Id $running.Id -Force; Start-Sleep -Milliseconds 800 }
+  Get-Process HudHelper -ErrorAction SilentlyContinue | Stop-Process -Force
+}
 
 # ---------------------------------------------------------------- 4. native helper (keyboard relay, clipboard, media keys)
 $src = Join-Path $Companion 'helper\HudHelper.cs'
@@ -178,8 +207,10 @@ if (-not $NoStartup) {
   $lnk.Save()
 }
 
-if (-not $NoStart) {
+if (-not $NoStart -and -not $KeepCompanion) {
   Step 'Starting companion'
+  # what the new process runs from; compared on the next run (see step 3)
+  [IO.File]::WriteAllText($stampFile, (Get-CompanionStamp), $utf8)
   Start-Process (Join-Path $env:WINDIR 'System32\wscript.exe') "`"$vbs`""
   Start-Sleep -Seconds 2
   try {

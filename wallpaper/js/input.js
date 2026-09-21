@@ -29,8 +29,29 @@ HUD.input = (function () {
     focus(t || null);
   }, true);
 
+  // keyboard-only focus: ctrl+` moves to the next visible widget (the first registered one
+  // when nothing is focused). the helper relays this one chord even while capture is off,
+  // so win+d then ctrl+` reaches a widget without the mouse.
+  const isFocusChord = (k) => k.vk === 192 && k.ctrl && !k.alt;
+  function focusNext(dir) {
+    const shown = targets.filter((t) => t.el.offsetParent);
+    if (!shown.length) return;
+    const i = shown.indexOf(active);
+    // from nothing, land on the target registered as primary (the terminal)
+    focus(i < 0 ? shown.find((t) => t.primary) || shown[0] : shown[(i + dir + shown.length) % shown.length]);
+  }
+
   HUD.on('connected', () => HUD.send({ t: 'capture', on: !!active }));
-  HUD.on('key', (k) => { if (active) active.onKey(k); });
+  HUD.on('key', (k) => {
+    if (isFocusChord(k)) { focusNext(k.shift ? -1 : 1); return; }
+    if (active) active.onKey(k);
+  });
+  // native (browser) path for the same chord; capture phase so xterm never sees it
+  document.addEventListener('keydown', (e) => {
+    if (!isFocusChord({ vk: e.keyCode, ctrl: e.ctrlKey, alt: e.altKey })) return;
+    e.preventDefault(); e.stopPropagation();
+    focusNext(e.shiftKey ? -1 : 1);
+  }, true);
   HUD.on('foreground', (m) => document.body.classList.toggle('desktop-fg', m.desktop));
 
   // ---------------------------------------------------------------- terminal keys
@@ -70,6 +91,56 @@ HUD.input = (function () {
   // ---------------------------------------------------------------- text editing
   // Minimal line editor for <input>/<textarea> driven by relayed keys.
   async function editText(el, k, opts) {
+    await applyKey(el, k, opts);
+    revealCaret(el);
+  }
+
+  // setRangeText/setSelectionRange never scroll (only real typing does), so relayed edits
+  // could run the caret out of view. measure the caret with a hidden mirror of the field,
+  // then scroll the field, and its nearest scrolling ancestor, just enough to show it.
+  const MIRROR_PROPS = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontVariant', 'letterSpacing', 'wordSpacing', 'lineHeight', 'textTransform', 'textIndent', 'tabSize'];
+  function revealCaret(el) {
+    if (!el || !el.isConnected || !el.offsetParent) return; // removed or hidden by the key's own handler
+    const cs = getComputedStyle(el);
+    const multi = el.tagName === 'TEXTAREA';
+    const px = (p) => parseFloat(cs[p]) || 0;
+    const m = document.createElement('div');
+    for (const p of MIRROR_PROPS) m.style[p] = cs[p];
+    // content-box width = the field's text area so wrapping matches (clientWidth excludes a scrollbar)
+    Object.assign(m.style, {
+      position: 'absolute', visibility: 'hidden', top: '0', left: '-9999px', boxSizing: 'content-box', padding: '0', border: '0',
+      whiteSpace: multi ? 'pre-wrap' : 'pre', overflowWrap: 'break-word',
+      width: multi ? `${el.clientWidth - px('paddingLeft') - px('paddingRight')}px` : 'auto',
+    });
+    const pos = el.selectionEnd;
+    const mark = document.createElement('span');
+    mark.textContent = el.value.slice(pos) || '.'; // the rest of the text keeps word-wrap identical
+    m.append(el.value.slice(0, pos), mark);
+    document.body.append(m);
+    const top = mark.offsetTop + px('paddingTop'), left = mark.offsetLeft + px('paddingLeft');
+    const lh = parseFloat(cs.lineHeight) || px('fontSize') * 1.25;
+    m.remove();
+
+    if (multi) {
+      if (top - px('paddingTop') < el.scrollTop) el.scrollTop = top - px('paddingTop');
+      else if (top + lh + px('paddingBottom') > el.scrollTop + el.clientHeight) el.scrollTop = top + lh + px('paddingBottom') - el.clientHeight;
+    } else {
+      const pad = px('paddingRight') + 2; // room for the caret itself
+      if (left - px('paddingLeft') < el.scrollLeft) el.scrollLeft = left - px('paddingLeft');
+      else if (left + pad > el.scrollLeft + el.clientWidth) el.scrollLeft = left + pad - el.clientWidth;
+    }
+
+    // an auto-grown field can be taller than its scroll container (notes grid): reveal the caret line there too
+    let box = el.parentElement;
+    while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+    if (!box) return;
+    const er = el.getBoundingClientRect(), br = box.getBoundingClientRect();
+    const y = er.top + el.clientTop + top - el.scrollTop; // caret line top in viewport px
+    if (y < br.top) box.scrollTop -= br.top - y + 4;
+    else if (y + lh > br.bottom) box.scrollTop += y + lh - br.bottom + 4;
+  }
+
+  async function applyKey(el, k, opts) {
     opts = opts || {};
     const v = el.value;
     const s = el.selectionStart, e = el.selectionEnd;
@@ -119,5 +190,5 @@ HUD.input = (function () {
     el.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
-  return { register, focus, blur, terminalSequence, editText, active: () => active };
+  return { register, focus, blur, terminalSequence, editText, revealCaret, active: () => active };
 })();
