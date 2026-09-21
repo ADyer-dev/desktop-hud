@@ -8,6 +8,7 @@ HUD.media = (function () {
   const { $ } = HUD;
   const state = { title: '', artist: '', app: '', playing: false, position: 0, duration: 0, at: 0 };
   let companionActive = false; // companion has a session → ignore WE's feed
+  let style = 'overlay';        // 'overlay' (frameless, under the chin) | 'panel'
   const fmt = (s) => { s = Math.max(0, Math.floor(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
   function appName(aumid) {
@@ -29,7 +30,7 @@ HUD.media = (function () {
     const idle = !state.title;
     $('#w-media').classList.toggle('idle', idle);
     $('#media-title').textContent = state.title || 'Nothing playing';
-    $('#media-artist').textContent = idle ? 'Play something in Spotify' : state.artist;
+    $('#media-artist').textContent = idle ? (style === 'panel' ? 'Play something in Spotify' : '') : state.artist;
     $('#media-app').textContent = idle ? '' : state.app;
     $('#media-pp').innerHTML = state.playing ? '&#x23F8;&#xFE0E;' : '&#x25B6;&#xFE0E;';
   }
@@ -63,6 +64,9 @@ HUD.media = (function () {
   }
 
   function fit() {
+    const el = $('#w-media');
+    const size = Math.max(12, Math.min(el.clientWidth / 18, el.clientHeight / 5));
+    el.style.setProperty('--media-size', `${size.toFixed(1)}px`);
     const c = $('#media-viz');
     c.width = c.clientWidth * (window.devicePixelRatio || 1);
     c.height = c.clientHeight * (window.devicePixelRatio || 1);
@@ -73,15 +77,40 @@ HUD.media = (function () {
     const c = $('#media-viz');
     if (!c.width) return;
     const g = c.getContext('2d');
-    const bands = HUD.audio.bands, n = 40;
-    const bw = c.width / n;
+    const bands = HUD.audio.bands;
     g.clearRect(0, 0, c.width, c.height);
-    g.fillStyle = 'rgba(242,242,242,0.75)';
+    g.fillStyle = 'rgba(242,242,242,0.8)';
+    if (style === 'overlay') {
+      // Mirrored bars, low frequencies in the middle — reads well under the chin.
+      const n = 32, mid = c.width / 2, bw = mid / n, w = Math.max(1, bw * 0.45);
+      for (let i = 0; i < n; i++) {
+        const v = state.playing ? Math.min(1, ((bands[i * 2] + bands[i * 2 + 1]) / 2) * 1.6) : 0;
+        const h = Math.max(1, v * c.height), y = (c.height - h) / 2;
+        g.fillRect(mid + i * bw, y, w, h);
+        g.fillRect(mid - (i + 1) * bw + (bw - w), y, w, h);
+      }
+      return;
+    }
+    const n = 40, bw = c.width / n;
     for (let i = 0; i < n; i++) {
       const v = state.playing ? Math.min(1, bands[Math.floor(i * 1.5)] * 1.6) : 0;
       const h = Math.max(2, v * c.height);
       g.fillRect(i * bw + bw * 0.2, c.height - h, Math.max(1, bw * 0.55), h);
     }
+  }
+
+  function applyStyle(p) {
+    const panel = !!p.media_panel;
+    style = panel ? 'panel' : 'overlay';
+    const el = $('#w-media');
+    el.classList.toggle('panel', panel);
+    el.classList.toggle('overlay', !panel);
+    el.classList.toggle('frameless', !panel);
+    el.dataset.minw = panel ? 300 : 260;
+    el.dataset.minh = panel ? 170 : 90;
+    HUD.windows.setMediaStyle(style);
+    renderMeta();
+    requestAnimationFrame(fit);
   }
 
   function start() {
@@ -125,7 +154,8 @@ HUD.media = (function () {
         renderProgress();
       });
     }
-    new ResizeObserver(fit).observe($('#media-viz'));
+    new ResizeObserver(fit).observe($('#w-media'));
+    HUD.onProps(applyStyle);
     renderMeta();
     setInterval(renderProgress, 500);
     requestAnimationFrame(drawViz);

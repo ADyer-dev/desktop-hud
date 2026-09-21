@@ -88,7 +88,9 @@ Outlook/iCloud "publish calendar" ICS links work too. Restart the companion
 
 **Windows.** Every widget is a free-floating window: drag it by its title bar, resize from
 the bottom-right corner (appears on hover). The clock and now-playing are frameless – drag
-them anywhere (a dashed outline shows on hover). Positions snap to an 8px grid and are saved
+them anywhere (a dashed outline shows on hover). Now-playing sits under the portrait's chin
+as an overlay (song, artist, visualizer, click-to-seek line; controls on hover); the
+*Now playing: panel style* property switches it to a glass panel with album art instead. Positions snap to an 8px grid and are saved
 in the companion as screen fractions. Hover the bottom-centre edge of the screen for the dock:
 **Lock layout** (prevents accidental drags) and **Reset layout**.
 

@@ -243,6 +243,30 @@ body.layout-locked .win.frameless:hover { border-color: transparent; }
 #w-media.idle .media-viz, #w-media.idle .media-progress, #w-media.idle .media-time { visibility: hidden; }
 #w-media.idle .media-title { color: var(--text-dim); }
 
+/* Overlay style (default): frameless text under the portrait's chin, like the original scene. */
+#w-media.overlay > .win-bar, #w-media.overlay .media-bg, #w-media.overlay .media-art { display: none; }
+#w-media.overlay .media-body { padding: .4em 1em; align-items: center; justify-content: center; gap: calc(var(--media-size, 20px) * .3); text-align: center; color: #f2f2f2; }
+#w-media.overlay .media-row { width: 100%; justify-content: center; }
+#w-media.overlay .media-meta { align-items: center; }
+#w-media.overlay .media-title {
+  font-family: var(--font-label); font-weight: 400; font-size: var(--media-size, 20px);
+  letter-spacing: .14em; text-transform: uppercase; max-width: 100%;
+  text-shadow: 0 2px 12px rgb(0 0 0 / .5);
+}
+#w-media.overlay .media-artist {
+  font-family: var(--font-label); font-size: calc(var(--media-size, 20px) * .55); letter-spacing: .3em;
+  text-transform: uppercase; color: rgb(255 255 255 / .62); margin-top: .45em; max-width: 100%;
+}
+#w-media.overlay .media-viz { width: 70%; height: calc(var(--media-size, 20px) * 1.1); margin-top: .5em; }
+#w-media.overlay .media-progress { width: 60%; height: 10px; }
+#w-media.overlay .media-progress::before, #w-media.overlay .media-progress-fill { height: 2px; }
+#w-media.overlay .media-progress:hover .media-progress-fill, #w-media.overlay .media-progress:hover::before { height: 4px; }
+#w-media.overlay .media-controls { opacity: 0; transition: opacity .25s; width: 60%; }
+#w-media.overlay:hover .media-controls { opacity: 1; }
+#w-media.overlay .media-controls .big { background: transparent; width: 2.2em; height: 2.2em; }
+#w-media.overlay .media-time { color: rgb(255 255 255 / .5); }
+#w-media.overlay.idle .media-title { color: rgb(255 255 255 / .38); }
+
 /* ---------------------------------------------------------------- dock */
 #dock {
   position: fixed; z-index: 1000; right: 50%; transform: translateX(50%); bottom: 0; display: flex; gap: .3em;

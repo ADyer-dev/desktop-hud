@@ -16,13 +16,19 @@ HUD.windows = (function () {
     calendar:      { x: 0.010, y: 0.720, w: 0.150, h: 0.255 },
     notifications: { x: 0.770, y: 0.020, w: 0.220, h: 0.390 },
     todo:          { x: 0.770, y: 0.425, w: 0.220, h: 0.290 },
-    media:         { x: 0.770, y: 0.735, w: 0.220, h: 0.160 },
+    media:         { x: 0.385, y: 0.800, w: 0.230, h: 0.120 }, // overlay, under the chin
+  };
+  const MEDIA_DEFAULTS = {
+    overlay: DEFAULTS.media,
+    panel: { x: 0.770, y: 0.735, w: 0.220, h: 0.160 },
   };
   // Bump when a widget's design changes enough that its saved rect no longer fits.
-  const LAYOUT_VERSION = 2;
-  const RESET_ON_UPGRADE = ['media']; // v2: media became a panel
+  const LAYOUT_VERSION = 3;
+  const RESET_ON_UPGRADE = ['media']; // v3: media back to overlay by default
 
   let layout = {};
+  let mediaStyle = 'overlay';
+  let stateLoaded = false;
   let zTop = 10;
   let saveTimer = null;
 
@@ -95,8 +101,23 @@ HUD.windows = (function () {
     document.addEventListener('mouseup', up);
   }
 
+  // The media widget's default spot depends on its style; switching style drops its saved rect.
+  function syncMediaStyle() {
+    DEFAULTS.media = MEDIA_DEFAULTS[mediaStyle];
+    if (!stateLoaded || layout._mediaStyle === mediaStyle) return false;
+    delete layout.media;
+    layout._mediaStyle = mediaStyle;
+    return true;
+  }
+
+  function setMediaStyle(style) {
+    mediaStyle = style === 'panel' ? 'panel' : 'overlay';
+    if (syncMediaStyle()) HUD.send({ t: 'store.set', key: 'layout', value: layout });
+    applyAll();
+  }
+
   function reset() {
-    layout = { _v: LAYOUT_VERSION };
+    layout = { _v: LAYOUT_VERSION, _mediaStyle: mediaStyle };
     for (const el of wins()) el.style.zIndex = '';
     zTop = 10;
     applyAll();
@@ -128,11 +149,16 @@ HUD.windows = (function () {
 
     HUD.on('state', (m) => {
       layout = m.layout || {};
+      stateLoaded = true;
+      let dirty = false;
       if ((layout._v || 1) < LAYOUT_VERSION) {
         for (const id of RESET_ON_UPGRADE) delete layout[id];
         layout._v = LAYOUT_VERSION;
-        HUD.send({ t: 'store.set', key: 'layout', value: layout });
+        layout._mediaStyle = mediaStyle;
+        dirty = true;
       }
+      dirty = syncMediaStyle() || dirty;
+      if (dirty) HUD.send({ t: 'store.set', key: 'layout', value: layout });
       applyAll();
     });
     HUD.on('store', (m) => { if (m.key === 'layout') { layout = m.value || {}; applyAll(); } });
@@ -140,5 +166,5 @@ HUD.windows = (function () {
     applyAll();
   }
 
-  return { start, reset, applyAll };
+  return { start, reset, applyAll, setMediaStyle };
 })();
