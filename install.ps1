@@ -7,11 +7,13 @@
 .PARAMETER NoStartup   Don't register the companion to start at logon.
 .PARAMETER NoStart     Don't (re)start the companion at the end.
 .PARAMETER WallpaperEngineDir  Override WE install dir if auto-detect fails.
+.PARAMETER TerminalDir  Folder new terminals open in (default: the folder containing desktop-hud).
 #>
 param(
   [switch]$NoStartup,
   [switch]$NoStart,
-  [string]$WallpaperEngineDir
+  [string]$WallpaperEngineDir,
+  [string]$TerminalDir
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -63,7 +65,7 @@ if (-not (Test-Path $exe) -or (Get-Item $src).LastWriteTime -gt (Get-Item $exe).
   $fw  = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
   $wmd = Join-Path $env:WINDIR 'System32\WinMetadata'
   & (Join-Path $fw 'csc.exe') -nologo -target:winexe -optimize "-out:$exe" -r:System.Windows.Forms.dll `
-    "-r:$fw\System.Runtime.dll" "-r:$wmd\Windows.Foundation.winmd" "-r:$wmd\Windows.Media.winmd" "-r:$wmd\Windows.Storage.winmd" $src
+    "-r:$fw\System.Runtime.dll" "-r:$fw\System.Runtime.InteropServices.WindowsRuntime.dll" "-r:$wmd\Windows.Foundation.winmd" "-r:$wmd\Windows.Media.winmd" "-r:$wmd\Windows.Storage.winmd" $src
   if ($LASTEXITCODE) { throw 'helper compile failed' }
 }
 
@@ -78,6 +80,9 @@ if (-not $cfg.PSObject.Properties['token'] -or -not $cfg.token) {
   $cfg | Add-Member -Force token (($bytes | ForEach-Object { $_.ToString('x2') }) -join '')
 }
 if (-not $cfg.PSObject.Properties['calendar']) { $cfg | Add-Member calendar ([pscustomobject]@{ icsUrls = @() }) }
+if (-not $cfg.PSObject.Properties['terminal']) { $cfg | Add-Member terminal ([pscustomobject]@{}) }
+if ($TerminalDir) { $cfg.terminal | Add-Member -Force cwd (Resolve-Path $TerminalDir).Path }
+elseif (-not $cfg.terminal.PSObject.Properties['cwd']) { $cfg.terminal | Add-Member cwd (Split-Path $Root -Parent) }
 $utf8 = New-Object Text.UTF8Encoding $false  # no BOM (PS 5.1's -Encoding UTF8 adds one)
 [IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json -Depth 6), $utf8)
 
@@ -136,6 +141,31 @@ Set sh = CreateObject("WScript.Shell")
 sh.CurrentDirectory = "$Companion"
 sh.Run """$Node"" src\server.js", 0, False
 "@ | Set-Content $vbs -Encoding ASCII
+
+# HUD Bash / HUD PowerShell: shells that live in the companion, so their windows can be
+# dragged into the wallpaper's terminal widget and popped back out.
+Step 'Creating HUD Bash / HUD PowerShell launchers'
+$attach = Join-Path $Companion 'src\attach.js'
+$wt = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\wt.exe'
+$programs = [Environment]::GetFolderPath('Programs')
+$shell = New-Object -ComObject WScript.Shell
+foreach ($p in @(@{ key = 'bash'; name = 'HUD Bash'; icon = 'C:\Program Files\Git\git-bash.exe' },
+                 @{ key = 'powershell'; name = 'HUD PowerShell'; icon = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" })) {
+  $lnk = $shell.CreateShortcut((Join-Path $programs "$($p.name).lnk"))
+  if (Test-Path $wt) { $lnk.TargetPath = $wt; $lnk.Arguments = "-w new `"$Node`" `"$attach`" --new $($p.key)" }
+  else { $lnk.TargetPath = $Node; $lnk.Arguments = "`"$attach`" --new $($p.key)" }
+  if (Test-Path $p.icon) { $lnk.IconLocation = "$($p.icon),0" }
+  $lnk.WorkingDirectory = $Companion
+  $lnk.Save()
+}
+# Windows Terminal profiles via the documented fragments folder.
+$fragDir = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\Fragments\DesktopHUD'
+New-Item -ItemType Directory -Force $fragDir | Out-Null
+$fragment = @{ profiles = @(
+  @{ guid = '{5b1c0c55-8a1e-4c2b-9a3e-0d7a6f1e2b01}'; name = 'HUD Bash'; commandline = "`"$Node`" `"$attach`" --new bash"; icon = 'C:\Program Files\Git\git-bash.exe'; suppressApplicationTitle = $false },
+  @{ guid = '{5b1c0c55-8a1e-4c2b-9a3e-0d7a6f1e2b02}'; name = 'HUD PowerShell'; commandline = "`"$Node`" `"$attach`" --new powershell"; icon = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"; suppressApplicationTitle = $false }
+) }
+[IO.File]::WriteAllText((Join-Path $fragDir 'hud.json'), ($fragment | ConvertTo-Json -Depth 5), $utf8)
 
 $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'Desktop HUD companion.lnk'
 if (-not $NoStartup) {

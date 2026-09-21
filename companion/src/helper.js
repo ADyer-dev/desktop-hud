@@ -63,6 +63,8 @@ export class Helper extends EventEmitter {
     } else if (msg.t === 'art') {
       this.art = msg.data;
       this.emit('art', msg.data);
+    } else if (msg.t === 'move') {
+      this.emit('move', msg);
     } else if (msg.t === 'clip') this.pendingClip.shift()?.(msg.text);
     else if (msg.t === 'error') this.log(`helper error: ${msg.message}`);
   }

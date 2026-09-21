@@ -29,10 +29,13 @@
     <section class="win" data-win="terminal" id="w-terminal" data-minw="420" data-minh="220">
       <header class="win-bar term-bar">
         <div class="term-tabs" id="term-tabs"></div>
-        <button class="bar-btn" id="term-new" title="New terminal (Ctrl+Shift+T)"><span>+</span> New</button>
+        <button class="bar-btn" data-new="bash" title="New Bash tab (Ctrl+Shift+T)"><span>+</span> Bash</button>
+        <button class="bar-btn" data-new="powershell" title="New PowerShell tab (Ctrl+Shift+P)"><span>+</span> PS</button>
         <button class="bar-btn icon" id="term-layout" title="Tabs / split view (Ctrl+Shift+G)">&#x25EB;</button>
       </header>
       <div class="win-body term-panes" id="term-panes"></div>
+      <div class="term-drop" id="term-drop"><span>Drop here to dock into the HUD</span></div>
+      <div class="term-toast" id="term-toast"></div>
     </section>
 
     <section class="win" data-win="calendar" id="w-calendar" data-minw="260" data-minh="240">

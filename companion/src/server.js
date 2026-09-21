@@ -2,6 +2,8 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { decideDrop, isShellWindow } from './dock.js';
 import { WebSocketServer } from 'ws';
 import { loadConfig, ROOT, DATA_DIR } from './config.js';
 import { Terminals } from './terminals.js';
@@ -91,6 +93,38 @@ function updateCapture() {
   helper.setCapture([...clients].some((c) => c.hud.capture));
 }
 
+// ---------------------------------------------------------------- pop-out windows
+// A popped-out session is shown by attach.js in a Windows Terminal window; the
+// PTY stays here. Dropping that window (or any shell window) on the widget docks it.
+const ATTACH = path.join(ROOT, 'src', 'attach.js');
+const WT = path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WindowsApps', 'wt.exe');
+let widgetRect = null; // terminal widget in screen pixels, reported by the wallpaper
+
+function openAttachWindow(args) {
+  const opts = { detached: true, stdio: 'ignore' };
+  if (fs.existsSync(WT)) spawn(WT, ['-w', 'new', process.execPath, ATTACH, ...args], opts).unref();
+  else spawn('cmd.exe', ['/c', 'start', '""', process.execPath, ATTACH, ...args], { ...opts, windowsHide: true }).unref();
+}
+
+const attachClientFor = (id) => [...clients].find((c) => c.hud.attachedId === id);
+
+function dock(id) {
+  const c = attachClientFor(id);
+  if (c) send(c, { t: 'term.docked', id }); // the window closes itself; close handler un-pops
+  broadcast({ t: 'term.focus', id });
+}
+
+function onWindowDropped(w) {
+  broadcast({ t: 'term.dragging', on: false });
+  const d = decideDrop(w, widgetRect, (id) => terms.list.has(id));
+  if (d.action === 'dock') dock(d.id);
+  else if (d.action === 'adopt') {
+    // Started outside the HUD: open an equivalent tab and leave the original window alone.
+    const t = terms.create({ profile: d.profile, cwd: d.cwd });
+    broadcast({ t: 'term.focus', id: t.id, adopted: w.title });
+  }
+}
+
 wss.on('connection', (ws) => {
   ws.hud = { authed: false, capture: false };
   const authTimer = setTimeout(() => ws.close(4001, 'auth timeout'), 5000);
@@ -102,10 +136,11 @@ wss.on('connection', (ws) => {
     if (!ws.hud.authed) {
       if (m.t === 'hello' && tokenOk(m.token)) {
         ws.hud.authed = true;
+        ws.hud.role = m.role === 'attach' ? 'attach' : 'widget';
         clearTimeout(authTimer);
         clients.add(ws);
         send(ws, snapshot());
-        for (const t of terms.list.values()) send(ws, { t: 'term.replay', id: t.id, data: t.buffer });
+        if (ws.hud.role === 'widget') for (const t of terms.list.values()) send(ws, { t: 'term.replay', id: t.id, data: t.buffer });
       } else {
         log('rejected ws: bad token');
         ws.close(4003, 'bad token');
@@ -120,9 +155,30 @@ wss.on('connection', (ws) => {
         break;
       }
       case 'term.input': terms.write(m.id, m.data); break;
-      case 'term.resize': terms.resize(m.id, m.cols, m.rows); break;
+      case 'term.resize': {
+        // While popped out, only the owning window sizes the PTY.
+        const t = terms.list.get(m.id);
+        if (t && (!t.popped || ws.hud.attachedId === m.id)) terms.resize(m.id, m.cols, m.rows);
+        break;
+      }
       case 'term.title': terms.setTitle(m.id, m.title); break;
       case 'term.kill': terms.kill(m.id); break;
+      case 'term.attach': {
+        const t = terms.list.get(m.id);
+        if (!t) break;
+        const prev = attachClientFor(m.id);
+        if (prev && prev !== ws) send(prev, { t: 'term.docked', id: m.id });
+        ws.hud.attachedId = m.id;
+        terms.setPopped(m.id, true);
+        terms.resize(m.id, m.cols, m.rows);
+        send(ws, { t: 'term.replay', id: m.id, data: t.buffer });
+        break;
+      }
+      case 'term.popout':
+        if (terms.list.has(m.id) && !attachClientFor(m.id)) openAttachWindow([m.id]);
+        break;
+      case 'term.popin': dock(m.id); break;
+      case 'term.rect': widgetRect = m.rect && m.rect.w > 0 ? m.rect : null; break;
       case 'capture': ws.hud.capture = !!m.on; updateCapture(); break;
       case 'media': helper.media(m.action); break;
       case 'media.seek': helper.seek(m.position); break;
@@ -141,6 +197,8 @@ wss.on('connection', (ws) => {
     clearTimeout(authTimer);
     clients.delete(ws);
     updateCapture();
+    // Popped-out window closed (or docked): the session goes back to the widget.
+    if (ws.hud.attachedId && !attachClientFor(ws.hud.attachedId)) terms.setPopped(ws.hud.attachedId, false);
   });
 });
 
@@ -151,6 +209,11 @@ helper.on('key', (k) => { for (const c of clients) if (c.hud.capture) send(c, { 
 helper.on('foreground', (desktop) => broadcast({ t: 'foreground', desktop }));
 helper.on('media', (np) => broadcast({ t: 'nowplaying', ...np }));
 helper.on('art', (data) => broadcast({ t: 'art', data }));
+helper.on('move', (w) => {
+  if (!isShellWindow(w)) return;
+  if (w.phase === 'start') broadcast({ t: 'term.dragging', on: true });
+  else onWindowDropped(w);
+});
 notifs.on('changed', (items) => broadcast({ t: 'notifs', items }));
 calendar.on('changed', (events) => broadcast({ t: 'events', events }));
 

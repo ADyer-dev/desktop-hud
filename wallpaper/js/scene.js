@@ -1,7 +1,7 @@
 /*
  * Animated background that recreates the "Dark Girl" scene's look in WebGL:
  * gradient backdrop + portrait + earring layers, slow cloud-motion drift,
- * mouse parallax, and audio-reactive chromatic aberration + pulse.
+ * and audio-reactive chromatic aberration + pulse.
  *
  * Also owns the audio feed (HUD.audio) for anything else that wants to react.
  * Falls back to plain stacked <img> layers if WebGL / textures are unavailable.
@@ -17,7 +17,7 @@ HUD.scene = (function () {
     precision highp float;
     varying vec2 v;
     uniform sampler2D uGirl, uEarring;
-    uniform vec2 uScale, uParallax;
+    uniform vec2 uScale;
     uniform vec3 uTop, uBottom;
     uniform float uTime, uMotion, uEarringOn, uCA, uPulse, uGrain;
 
@@ -34,7 +34,7 @@ HUD.scene = (function () {
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 
     void main() {
-      vec2 u = (v - 0.5) * uScale + 0.5 + uParallax;
+      vec2 u = (v - 0.5) * uScale + 0.5;
       // cloud motion: slow, low-frequency UV drift
       float t = uTime * 0.35;
       u += uMotion * 0.0011 * vec2(sin(u.y * 7.0 + t) + 0.5 * sin(u.y * 13.0 - t * 1.3),
@@ -52,7 +52,6 @@ HUD.scene = (function () {
   let gl, canvas, textures = {};
   const uni = {};
   let mode = 'none';
-  const mouse = { x: 0, y: 0, sx: 0, sy: 0 };
   const opts = { colored: false, earring: true, motion: 1, audio: true, brightness: 1, glitch: 0.25 };
   let lastFrame = 0;
 
@@ -85,7 +84,7 @@ HUD.scene = (function () {
     const loc = gl.getAttribLocation(prog, 'p');
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    for (const n of ['uGirl', 'uEarring', 'uScale', 'uParallax', 'uTop', 'uBottom', 'uTime', 'uMotion', 'uEarringOn', 'uCA', 'uPulse', 'uGrain']) {
+    for (const n of ['uGirl', 'uEarring', 'uScale', 'uTop', 'uBottom', 'uTime', 'uMotion', 'uEarringOn', 'uCA', 'uPulse', 'uGrain']) {
       uni[n] = gl.getUniformLocation(prog, n);
     }
     const isGL2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
@@ -122,17 +121,14 @@ HUD.scene = (function () {
     requestAnimationFrame(frame);
     if (now - lastFrame < 1000 / 40) return; // ~40fps is plenty for a background
     lastFrame = now;
-    mouse.sx += (mouse.x - mouse.sx) * 0.05;
-    mouse.sy += (mouse.y - mouse.sy) * 0.05;
     if (mode !== 'webgl' || !canvas.classList.contains('on')) return;
 
     const a = HUD.audio;
-    // cover-fit the 16:9 art, with ~4% headroom for parallax
+    // cover-fit the 16:9 art, with ~1% headroom so the drift never shows an edge
     const va = innerWidth / innerHeight, ta = textures.w / textures.h;
-    const zoom = 1.04;
+    const zoom = 1.01;
     const b = opts.brightness;
     gl.uniform2f(uni.uScale, (va > ta ? 1 : va / ta) / zoom, (va > ta ? ta / va : 1) / zoom);
-    gl.uniform2f(uni.uParallax, -mouse.sx * 0.012, -mouse.sy * 0.012);
     gl.uniform3f(uni.uTop, 0.173 * b, 0.173 * b, 0.173 * b);
     gl.uniform3f(uni.uBottom, Math.min(1, 0.96 * b), Math.min(1, 0.96 * b), Math.min(1, 0.96 * b));
     gl.uniform1f(uni.uTime, (now / 1000) % 3600);
@@ -197,10 +193,6 @@ HUD.scene = (function () {
   }
 
   async function start() {
-    document.addEventListener('mousemove', (e) => {
-      mouse.x = e.clientX / innerWidth - 0.5;
-      mouse.y = e.clientY / innerHeight - 0.5;
-    });
     initAudio();
     requestAnimationFrame(frame);
     HUD.onProps((p) => {

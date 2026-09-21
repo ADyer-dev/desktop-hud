@@ -11,10 +11,17 @@ const DEFAULTS = {
   port: 17865,
   token: '',
   terminal: {
-    shell: 'C:\\Program Files\\Git\\bin\\bash.exe',
-    args: ['--login', '-i'],
-    cwd: os.homedir(),
+    cwd: os.homedir(),  // install.ps1 sets this to the folder that contains desktop-hud
     scrollback: 200000, // bytes of output replayed when the wallpaper reconnects
+    default: 'bash',
+    profiles: {
+      bash: { name: 'Bash', shell: 'C:\\Program Files\\Git\\bin\\bash.exe', args: ['--login', '-i'], env: { CHERE_INVOKING: '1' } },
+      // Wraps (doesn't replace) the user's prompt so the tab title follows the current folder.
+      powershell: {
+        name: 'PowerShell', shell: 'powershell.exe',
+        args: ['-NoLogo', '-NoExit', '-Command', '$__hudPrompt = $function:prompt; function global:prompt { $Host.UI.RawUI.WindowTitle = $PWD.Path; & $__hudPrompt }'],
+      },
+    },
   },
   calendar: {
     // Google Calendar: Settings → (your calendar) → "Secret address in iCal format"
@@ -43,5 +50,9 @@ export function loadConfig() {
   if (fs.existsSync(file)) user = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, ''));
   const cfg = merge(DEFAULTS, user);
   if (!cfg.token) throw new Error('config.json has no token — run install.ps1 first');
+  // v1 configs had a single terminal.shell/args: treat that as the bash profile.
+  if (cfg.terminal.shell) {
+    cfg.terminal.profiles.bash = { ...cfg.terminal.profiles.bash, shell: cfg.terminal.shell, args: cfg.terminal.args || [] };
+  }
   return cfg;
 }

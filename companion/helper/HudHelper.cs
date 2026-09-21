@@ -34,6 +34,7 @@ static class HudHelper
     const int WH_KEYBOARD_LL = 13;
     const int WM_KEYDOWN = 0x0100, WM_SYSKEYDOWN = 0x0104;
     const uint EVENT_SYSTEM_FOREGROUND = 0x0003, WINEVENT_OUTOFCONTEXT = 0;
+    const uint EVENT_SYSTEM_MOVESIZESTART = 0x000A, EVENT_SYSTEM_MOVESIZEEND = 0x000B;
     const uint LLKHF_INJECTED = 0x10;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -54,9 +55,14 @@ static class HudHelper
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ToUnicodeEx(uint vk, uint scan, byte[] state, StringBuilder buf, int bufSize, uint flags, IntPtr hkl);
     [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
 
     static LowLevelKeyboardProc hookProc = HookCallback; // keep delegates alive (GC)
     static WinEventProc fgProc = ForegroundChanged;
+    static WinEventProc moveProc = WindowMoved;
     static volatile bool capture = false;
     static readonly bool[] swallowedDown = new bool[256];
     static readonly BlockingCollection<string> outQueue = new BlockingCollection<string>();
@@ -65,6 +71,7 @@ static class HudHelper
     [STAThread]
     static void Main()
     {
+        SetProcessDPIAware(); // physical pixels, matching the wallpaper's layout
         ui = new Control();
         ui.CreateControl();
 
@@ -90,6 +97,7 @@ static class HudHelper
         using (var mod = proc.MainModule)
             SetWindowsHookEx(WH_KEYBOARD_LL, hookProc, GetModuleHandle(mod.ModuleName), 0);
         SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, fgProc, 0, 0, WINEVENT_OUTOFCONTEXT);
+        SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND, IntPtr.Zero, moveProc, 0, 0, WINEVENT_OUTOFCONTEXT);
 
         Emit("{\"t\":\"ready\",\"desktop\":" + (DesktopIsForeground() ? "true" : "false") + "}");
         Application.Run();
@@ -135,6 +143,33 @@ static class HudHelper
     static readonly object smtcLock = new object();
     static string lastKey = "", lastArtKey = null;
     static DateTime lastEmit = DateTime.MinValue;
+    // Windows hands long-lived processes stale media properties unless they listen for the
+    // change events, so: subscribe to them (they wake the poll loop immediately) and also
+    // rebuild the session manager periodically as a safety net.
+    static readonly AutoResetEvent mediaChanged = new AutoResetEvent(false);
+    static readonly System.Collections.Generic.HashSet<string> subscribed = new System.Collections.Generic.HashSet<string>();
+    static DateTime smtcCreated = DateTime.MinValue;
+    const int SMTC_REFRESH_SECONDS = 15;
+
+    static void EnsureManager()
+    {
+        if (smtc != null && (DateTime.Now - smtcCreated).TotalSeconds < SMTC_REFRESH_SECONDS) return;
+        var fresh = Wait(GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
+        if (fresh == null) return;
+        smtc = fresh;
+        smtcCreated = DateTime.Now;
+        subscribed.Clear();
+        // WinRT events need System.Runtime.InteropServices.WindowsRuntime.dll referenced (see install.ps1).
+        smtc.CurrentSessionChanged += (m, e) => mediaChanged.Set();
+        smtc.SessionsChanged += (m, e) => mediaChanged.Set();
+    }
+
+    static void Subscribe(GlobalSystemMediaTransportControlsSession s)
+    {
+        if (!subscribed.Add(s.SourceAppUserModelId)) return;
+        s.MediaPropertiesChanged += (x, e) => mediaChanged.Set();
+        s.PlaybackInfoChanged += (x, e) => mediaChanged.Set();
+    }
 
     // Polls instead of AsTask(): AsTask needs the SDK-only unified Windows.winmd.
     static T Wait<T>(IAsyncOperation<T> op)
@@ -152,12 +187,14 @@ static class HudHelper
     // Prefer whatever is playing (current session first), then Spotify, then the current session.
     static GlobalSystemMediaTransportControlsSession PickSession()
     {
-        if (smtc == null) smtc = Wait(GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
+        EnsureManager();
         if (smtc == null) return null;
+        var sessions = smtc.GetSessions();
+        foreach (var s in sessions) Subscribe(s);
         var current = smtc.GetCurrentSession();
         if (current != null && IsPlaying(current)) return current;
         GlobalSystemMediaTransportControlsSession spotify = null;
-        foreach (var s in smtc.GetSessions()) {
+        foreach (var s in sessions) {
             if (IsPlaying(s)) return s;
             if (spotify == null && s.SourceAppUserModelId.IndexOf("spotify", StringComparison.OrdinalIgnoreCase) >= 0) spotify = s;
         }
@@ -169,7 +206,11 @@ static class HudHelper
         while (true) {
             try { lock (smtcLock) PollMedia(); }
             catch { smtc = null; } // session manager can go stale; recreate next tick
-            Thread.Sleep(1000);
+            // Wake early on a Windows media event (track/playback/session change), else poll every second.
+            if (mediaChanged.WaitOne(1000)) {
+                Thread.Sleep(150); // let the player finish publishing title + art together
+                lock (smtcLock) lastKey = "";
+            }
         }
     }
 
@@ -280,6 +321,22 @@ static class HudHelper
     static void ForegroundChanged(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
     {
         Emit("{\"t\":\"fg\",\"desktop\":" + (DesktopIsForeground() ? "true" : "false") + "}");
+    }
+
+    // A window drag started/ended anywhere: report it so the companion can dock terminal
+    // windows dropped onto the wallpaper's terminal widget.
+    static void WindowMoved(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
+    {
+        if (idObject != 0 || hwnd == IntPtr.Zero) return; // OBJID_WINDOW only
+        var title = new StringBuilder(512);
+        var cls = new StringBuilder(128);
+        GetWindowText(hwnd, title, title.Capacity);
+        GetClassName(hwnd, cls, cls.Capacity);
+        POINT p;
+        GetCursorPos(out p);
+        Emit("{\"t\":\"move\",\"phase\":\"" + (evt == EVENT_SYSTEM_MOVESIZESTART ? "start" : "end") +
+             "\",\"title\":" + Json(title.ToString()) + ",\"cls\":" + Json(cls.ToString()) +
+             ",\"x\":" + p.X + ",\"y\":" + p.Y + "}");
     }
 
     static bool Down(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }

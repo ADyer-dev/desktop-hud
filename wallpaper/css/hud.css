@@ -177,6 +177,27 @@ body.layout-locked .win.frameless:hover { border-color: transparent; }
 .term-panes.grid .term-pane { background: rgb(255 255 255 / .02); border-color: var(--line); }
 .term-panes.grid .term-pane.active { border-color: rgb(var(--accent-rgb) / .35); }
 .term-pane .xterm { height: 100%; }
+.term-panes .term-pane.popped { display: none; }
+.term-tab .kind { font-family: var(--font-figure); font-size: .68em; letter-spacing: .04em; padding: .1em .4em; border-radius: 4px; background: rgb(255 255 255 / .08); color: var(--text-dim); flex: none; }
+.term-tab.ps .kind { background: rgb(120 160 255 / .16); color: #b9ccff; }
+.term-tab .pop { opacity: 0; width: 1.5em; height: 1.5em; border-radius: 5px; display: grid; place-items: center; font-size: .82em; flex: none; }
+.term-tab:hover .pop, .term-tab.active .pop { opacity: .55; }
+.term-tab .pop:hover { opacity: 1; background: rgb(255 255 255 / .12); }
+.term-tab.popped { opacity: .55; border-style: dashed; border-color: var(--line); }
+.term-tab.popped .label::after { content: " ↗"; }
+.term-tab.popped .pop, .term-tab.popped .dot { display: none; }
+.term-drop {
+  position: absolute; inset: 6px; top: calc(46px * var(--scale)); z-index: 4; display: none; place-items: center;
+  border: 2px dashed rgb(255 255 255 / .45); border-radius: 10px; background: rgb(255 255 255 / .06);
+  font-family: var(--font-label); font-size: .8em; letter-spacing: .2em; text-transform: uppercase; color: var(--text);
+}
+#w-terminal.dock-target .term-drop { display: grid; }
+.term-toast {
+  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 5; max-width: 90%;
+  background: rgb(20 20 22 / .95); border: 1px solid var(--line-strong); border-radius: 8px; padding: .6em .9em;
+  font-size: .86em; color: var(--text-dim); opacity: 0; pointer-events: none; transition: opacity .3s;
+}
+.term-toast.show { opacity: 1; }
 .term-pane .xterm-viewport { background: transparent !important; }
 
 /* ---------------------------------------------------------------- todo / notes */
