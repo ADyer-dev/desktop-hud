@@ -3,7 +3,8 @@
 A Wallpaper Engine web wallpaper that turns a single monitor's desktop into a
 workspace: clock, calendar, **live, typeable Git Bash terminals** (tabs or split
 grid), now-playing/Spotify controls, todos + sticky notes, and your Windows
-notifications.
+notifications – all movable, resizable windows over an audio-reactive recreation
+of the *Dark Girl* scene.
 
 ```
 wallpaper/   the WE web wallpaper (HTML/CSS/JS, xterm.js)
@@ -49,10 +50,25 @@ Then in Wallpaper Engine:
    (otherwise it pauses while you work; terminals keep running either way, the view just freezes).
 3. Settings → **General**: make sure *media integration* is on (for now playing).
 4. Hide desktop icons (right-click desktop → View → *Show desktop icons*) – they sit on
-   top of the wallpaper and eat clicks. Or keep them and set the *Left gutter* property.
-5. Tweak in the wallpaper's properties panel: accent color, background image/video,
-   dim/blur, panel opacity, UI scale, column width, gutters, terminal font size, 12/24h,
-   and per-widget toggles.
+   top of the wallpaper and eat clicks. Or keep them and move widgets out of their way.
+5. Tweak in the wallpaper's properties panel: theme options (colored / earring / motion /
+   sound responsive / brightness), or a custom image/video instead, panel opacity, UI scale,
+   terminal font size, 12/24h, seconds, and per-widget toggles.
+
+### Dark Girl theme (local only)
+
+The background recreates **Dark Girl | Clock | Audio Responsive | 4K** (Workshop 3446801024).
+That's a *scene* wallpaper, and WE can't mix scene content with web widgets or stack two
+wallpapers, so `install.ps1` extracts the artwork and fonts from **your own subscribed copy**
+(`companion/tools/extract-theme.mjs` unpacks `scene.pkg` and decodes its DXT/LZ4 textures)
+into `wallpaper/themes/darkgirl/`. That folder is gitignored and the wallpaper project is
+`"visibility": "private"` – nothing is uploaded. Unsubscribing and re-running install turns
+the theme off (the HUD falls back to a plain gradient).
+
+The scene's effects are rebuilt in WebGL (`wallpaper/js/scene.js`): gradient backdrop,
+portrait + earring layers, slow cloud-motion drift, mouse parallax, and chromatic aberration +
+brightness pulse driven by WE's audio spectrum. The Anurati day name / Quicksand date / Lemon
+Milk now-playing typography is the scene's own. Not recreated: iris movement.
 
 ### Calendar
 
@@ -68,13 +84,23 @@ Outlook/iCloud "publish calendar" ICS links work too. Restart the companion
 
 ## Using it
 
-Click a terminal, then type. Shortcuts (Windows Terminal-like):
+**Windows.** Every widget is a free-floating window: drag it by its title bar, resize from
+the bottom-right corner (appears on hover). The clock and now-playing are frameless – drag
+them anywhere (a dashed outline shows on hover). Positions snap to an 8px grid and are saved
+in the companion as screen fractions. Hover the bottom-centre edge of the screen for the dock:
+**Lock layout** (prevents accidental drags) and **Reset layout**.
+
+**Terminals.** Each terminal is a tab: `+ New`, double-click empty tab-bar space, or
+Ctrl+Shift+T. Middle-click or ✕ closes; a dot marks background tabs with new output. The ◫
+button splits all terminals into a grid instead. Click a terminal, then type. Shortcuts
+(Windows Terminal-like):
 
 | Keys | Action |
 |---|---|
 | Ctrl+Shift+T / Ctrl+Shift+W | new / close terminal |
 | Ctrl+Tab / Ctrl+Shift+Tab | next / previous |
-| Ctrl+Shift+G or ⊞ button | toggle tabs ↔ split grid |
+| Ctrl+Alt+1…9 | jump to tab N |
+| Ctrl+Shift+G or ◫ button | toggle tabs ↔ split grid |
 | Ctrl+C (with selection) / Ctrl+Shift+C | copy (select with the mouse) |
 | Ctrl+V / Ctrl+Shift+V | paste |
 | Shift+PgUp/PgDn, Ctrl+Shift+Home/End | scroll |

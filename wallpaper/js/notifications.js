@@ -5,12 +5,6 @@ HUD.notifications = (function () {
   const seen = new Set();
   let firstRender = true;
 
-  function color(name) {
-    let hash = 0;
-    for (const c of name) hash = (hash * 31 + c.charCodeAt(0)) | 0;
-    return `hsl(${Math.abs(hash) % 360} 70% 72%)`;
-  }
-
   function ago(ms) {
     const s = Math.max(0, (Date.now() - ms) / 1000);
     if (s < 60) return 'now';
@@ -27,7 +21,7 @@ HUD.notifications = (function () {
       const fresh = !firstRender && !seen.has(n.id);
       seen.add(n.id);
       list.append(h('li', { class: 'notif' + (fresh ? ' fresh' : '') },
-        h('div', { class: 'notif-avatar', style: `background:${color(n.app)}` }, (n.app[0] || '?').toUpperCase()),
+        h('div', { class: 'notif-avatar' }, (n.app[0] || '?').toUpperCase()),
         h('div', { class: 'notif-main' },
           h('div', { class: 'notif-top' }, h('span', { class: 'notif-app' }, n.app), h('span', null, '· ' + ago(n.time))),
           n.title ? h('div', { class: 'notif-title' }, n.title) : null,

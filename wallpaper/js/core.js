@@ -69,9 +69,11 @@ window.HUD = (function () {
   };
   // Defaults for running in a normal browser (from project.json).
   const DEFAULTS = {
-    schemecolor: '0.49 0.64 1', background_image: '', background_video: '', background_dim: 35, background_blur: 0,
-    panel_opacity: 72, ui_scale: 100, side_width: 460, icon_gutter: 0, bottom_gutter: 56, terminal_font_size: 15,
-    clock_24h: false, clock_seconds: true, show_clock: true, show_calendar: true, show_media: true,
+    schemecolor: '0.92 0.92 0.92', use_theme: true, theme_colored: false, theme_earring: true, theme_motion: true,
+    theme_audio: true, theme_brightness: 100,
+    background_image: '', background_video: '', background_dim: 0, background_blur: 0,
+    panel_opacity: 80, ui_scale: 100, terminal_font_size: 15,
+    clock_24h: false, clock_seconds: false, show_clock: true, show_calendar: true, show_media: true,
     show_todo: true, show_notifications: true, show_terminal: true,
   };
   Object.assign(props, DEFAULTS);

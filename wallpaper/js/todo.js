@@ -64,7 +64,7 @@ HUD.todo = (function () {
 
   // ---------------------------------------------------------------- tabs + focus
   function showTab(name) {
-    $$('#w-todo .tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+    $$('#w-todo .bar-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
     $$('#w-todo .tab-body').forEach((b) => b.classList.toggle('hidden', b.dataset.body !== name));
     $('#todo-clear').classList.toggle('hidden', name !== 'todos');
     $('#note-new').classList.toggle('hidden', name !== 'notes');
@@ -81,7 +81,7 @@ HUD.todo = (function () {
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTodo(); } }); // native (browser) path
     $('#todo-clear').addEventListener('click', () => { todos = todos.filter((t) => !t.done); save('todos', todos); renderTodos(); });
     $('#note-new').addEventListener('click', newNote);
-    $$('#w-todo .tab').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+    $$('#w-todo .bar-tab').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
     HUD.input.register({
       el: $('#w-todo'),

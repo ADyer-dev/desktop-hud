@@ -3,7 +3,7 @@ import path from 'node:path';
 import { DATA_DIR } from './config.js';
 
 const FILE = path.join(DATA_DIR, 'store.json');
-const EMPTY = { todos: [], notes: [], notifClearedAt: 0 };
+const EMPTY = { todos: [], notes: [], notifClearedAt: 0, layout: {} };
 
 // Todos, sticky notes and small UI state. Kept here rather than in the
 // wallpaper's localStorage so it survives WE cache resets and is a plain,

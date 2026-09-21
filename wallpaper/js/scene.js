@@ -1,0 +1,219 @@
+/*
+ * Animated background that recreates the "Dark Girl" scene's look in WebGL:
+ * gradient backdrop + portrait + earring layers, slow cloud-motion drift,
+ * mouse parallax, and audio-reactive chromatic aberration + pulse.
+ *
+ * Also owns the audio feed (HUD.audio) for anything else that wants to react.
+ * Falls back to plain stacked <img> layers if WebGL / textures are unavailable.
+ */
+HUD.audio = { bass: 0, treble: 0, level: 0, bands: new Float32Array(64) };
+
+HUD.scene = (function () {
+  const THEME = 'themes/darkgirl/';
+  const VS = `
+    attribute vec2 p; varying vec2 v;
+    void main() { v = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5); gl_Position = vec4(p, 0.0, 1.0); }`;
+  const FS = `
+    precision highp float;
+    varying vec2 v;
+    uniform sampler2D uGirl, uEarring;
+    uniform vec2 uScale, uParallax;
+    uniform vec3 uTop, uBottom;
+    uniform float uTime, uMotion, uEarringOn, uCA, uPulse, uGrain;
+
+    vec4 tex(sampler2D s, vec2 u) {
+      if (u.x < 0.0 || u.x > 1.0 || u.y < 0.0 || u.y > 1.0) return vec4(0.0);
+      return texture2D(s, u);
+    }
+    vec3 scene(vec2 u) {
+      vec3 c = mix(uTop, uBottom, clamp(u.y + 0.26, 0.0, 1.0));      // the scene's gradient layer
+      vec4 g = tex(uGirl, u);    c = mix(c, g.rgb, g.a);
+      vec4 e = tex(uEarring, u); c = mix(c, e.rgb, e.a * uEarringOn);
+      return c;
+    }
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+
+    void main() {
+      vec2 u = (v - 0.5) * uScale + 0.5 + uParallax;
+      // cloud motion: slow, low-frequency UV drift
+      float t = uTime * 0.35;
+      u += uMotion * 0.0022 * vec2(sin(u.y * 7.0 + t) + 0.5 * sin(u.y * 13.0 - t * 1.3),
+                                    cos(u.x * 5.0 + t * 0.8) + 0.5 * cos(u.x * 11.0 + t * 1.1));
+      // chromatic aberration (scene offsets R +.0075, G -.0075, B -.015), scaled by audio
+      vec2 d = vec2(uCA, 0.0);
+      vec3 col = vec3(scene(u + d * 0.0075).r, scene(u - d * 0.0075).g, scene(u - d * 0.015).b);
+      col *= 1.0 + uPulse;                                               // treble pulse
+      float vig = smoothstep(1.25, 0.35, length((v - 0.5) * vec2(1.3, 1.0)));
+      col *= mix(0.78, 1.0, vig);
+      col += (hash(v * 1000.0 + fract(uTime)) - 0.5) * uGrain;          // film grain
+      gl_FragColor = vec4(col, 1.0);
+    }`;
+
+  let gl, canvas, textures = {};
+  const uni = {};
+  let mode = 'none';
+  const mouse = { x: 0, y: 0, sx: 0, sy: 0 };
+  const opts = { colored: false, earring: true, motion: 1, audio: true, brightness: 1 };
+  let lastFrame = 0;
+
+  const load = (src) => new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+
+  function initGL(images) {
+    canvas = document.getElementById('bg-canvas');
+    const attrs = { antialias: false, premultipliedAlpha: false };
+    gl = canvas.getContext('webgl2', attrs) || canvas.getContext('webgl', attrs);
+    if (!gl) throw new Error('no webgl');
+    const shader = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      return s;
+    };
+    const prog = gl.createProgram();
+    gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS));
+    gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FS));
+    gl.linkProgram(prog);
+    gl.useProgram(prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, 'p');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    for (const n of ['uGirl', 'uEarring', 'uScale', 'uParallax', 'uTop', 'uBottom', 'uTime', 'uMotion', 'uEarringOn', 'uCA', 'uPulse', 'uGrain']) {
+      uni[n] = gl.getUniformLocation(prog, n);
+    }
+    const isGL2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+    for (const [name, img] of Object.entries(images)) {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img); // throws if file:// taints
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      if (isGL2) {
+        gl.generateMipmap(gl.TEXTURE_2D); // 4K -> 1440p downscale stays crisp on fine hair lines
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      } else {
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      }
+      textures[name] = t;
+    }
+    textures.w = images.bw.naturalWidth;
+    textures.h = images.bw.naturalHeight;
+    resize();
+    window.addEventListener('resize', resize);
+    mode = 'webgl';
+  }
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(innerWidth * dpr);
+    canvas.height = Math.round(innerHeight * dpr);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+  }
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    if (now - lastFrame < 1000 / 40) return; // ~40fps is plenty for a background
+    lastFrame = now;
+    mouse.sx += (mouse.x - mouse.sx) * 0.05;
+    mouse.sy += (mouse.y - mouse.sy) * 0.05;
+    if (mode !== 'webgl' || !canvas.classList.contains('on')) return;
+
+    const a = HUD.audio;
+    // cover-fit the 16:9 art, with ~4% headroom for parallax
+    const va = innerWidth / innerHeight, ta = textures.w / textures.h;
+    const zoom = 1.04;
+    const b = opts.brightness;
+    gl.uniform2f(uni.uScale, (va > ta ? 1 : va / ta) / zoom, (va > ta ? ta / va : 1) / zoom);
+    gl.uniform2f(uni.uParallax, -mouse.sx * 0.012, -mouse.sy * 0.012);
+    gl.uniform3f(uni.uTop, 0.173 * b, 0.173 * b, 0.173 * b);
+    gl.uniform3f(uni.uBottom, Math.min(1, 0.96 * b), Math.min(1, 0.96 * b), Math.min(1, 0.96 * b));
+    gl.uniform1f(uni.uTime, (now / 1000) % 3600);
+    gl.uniform1f(uni.uMotion, opts.motion);
+    gl.uniform1f(uni.uEarringOn, opts.earring ? 1 : 0);
+    gl.uniform1f(uni.uCA, opts.audio ? 0.05 + Math.pow(a.bass, 0.4) * 1.1 : 0.05);
+    gl.uniform1f(uni.uPulse, opts.audio ? a.treble * 0.12 : 0);
+    gl.uniform1f(uni.uGrain, 0.035);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, opts.colored ? textures.colored : textures.bw);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, textures.earring);
+    gl.uniform1i(uni.uGirl, 0);
+    gl.uniform1i(uni.uEarring, 1);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  function fallbackCss() {
+    const box = document.getElementById('bg-layers');
+    box.innerHTML = `<img id="bg-girl" alt=""><img id="bg-earring" alt="" src="${THEME}earring.png">`;
+    mode = 'css';
+    applyOpts();
+  }
+
+  function applyOpts() {
+    if (mode === 'css') {
+      document.getElementById('bg-girl').src = THEME + (opts.colored ? 'colored' : 'bw') + '.png';
+      document.getElementById('bg-earring').style.display = opts.earring ? '' : 'none';
+    }
+    const on = HUD.props.use_theme !== false;
+    document.body.classList.toggle('themed', on && mode !== 'none');
+    document.getElementById('bg-canvas').classList.toggle('on', on && mode === 'webgl');
+    document.getElementById('bg-layers').classList.toggle('on', on && mode === 'css');
+  }
+
+  // ---------------------------------------------------------------- audio
+  function initAudio() {
+    if (typeof window.wallpaperRegisterAudioListener !== 'function') return;
+    const a = HUD.audio;
+    const ease = (prev, next) => (next > prev ? prev + (next - prev) * 0.6 : prev * 0.88);
+    window.wallpaperRegisterAudioListener((arr) => {
+      // 128 values: 64 left + 64 right, low -> high frequency
+      let bass = 0, treble = 0, sum = 0;
+      for (let i = 0; i < 64; i++) {
+        const x = Math.min(1, (arr[i] + arr[i + 64]) / 2);
+        a.bands[i] = a.bands[i] * 0.5 + x * 0.5;
+        sum += x;
+        if (i < 6) bass += x;
+        if (i >= 36 && i < 56) treble += x;
+      }
+      a.bass = ease(a.bass, Math.min(1, (bass / 6) * 1.4));
+      a.treble = ease(a.treble, Math.min(1, (treble / 20) * 2.5));
+      a.level = ease(a.level, Math.min(1, (sum / 64) * 2));
+    });
+  }
+
+  async function start() {
+    document.addEventListener('mousemove', (e) => {
+      mouse.x = e.clientX / innerWidth - 0.5;
+      mouse.y = e.clientY / innerHeight - 0.5;
+    });
+    initAudio();
+    requestAnimationFrame(frame);
+    HUD.onProps((p) => {
+      opts.colored = !!p.theme_colored;
+      opts.earring = p.theme_earring !== false;
+      opts.motion = p.theme_motion === false ? 0 : 1;
+      opts.audio = p.theme_audio !== false;
+      opts.brightness = Number(p.theme_brightness ?? 100) / 100;
+      if (mode !== 'none') applyOpts();
+    });
+    let images;
+    try {
+      const [bw, colored, earring] = await Promise.all(['bw', 'colored', 'earring'].map((n) => load(THEME + n + '.png')));
+      images = { bw, colored, earring };
+    } catch {
+      return; // theme not extracted — keep the plain gradient background
+    }
+    try { initGL(images); } catch (e) { console.warn('scene: WebGL unavailable, using CSS layers', e); fallbackCss(); }
+    applyOpts();
+  }
+
+  return { start, mode: () => mode };
+})();

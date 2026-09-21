@@ -18,7 +18,7 @@ HUD.calendar = (function () {
   function renderGrid() {
     const grid = $('#cal-grid');
     grid.textContent = '';
-    $('#cal-title').textContent = view.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    $('#cal-title').textContent = view.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
     const first = new Date(view);
     const monday = (first.getDay() + 6) % 7; // weeks start Monday
     for (const d of ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']) grid.append(h('div', { class: 'cal-dow' }, d));
@@ -86,7 +86,8 @@ HUD.calendar = (function () {
   function start() {
     $('#w-calendar').addEventListener('click', (e) => {
       const dir = e.target.closest('[data-cal]')?.dataset.cal;
-      if (dir) { view.setMonth(view.getMonth() + (dir === 'next' ? 1 : -1)); render(); }
+      if (dir === 'today') { view = new Date(); view.setDate(1); selected = null; render(); }
+      else if (dir) { view.setMonth(view.getMonth() + (dir === 'next' ? 1 : -1)); render(); }
     });
     HUD.on('state', (m) => { events = m.events; configured = m.calendarConfigured; render(); });
     HUD.on('events', (m) => { events = m.events; render(); });

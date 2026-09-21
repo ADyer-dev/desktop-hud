@@ -1,25 +1,22 @@
 /*
  * Terminal widget. PTYs live in the companion; this renders them with xterm.js
- * in tabs or a split grid. Keyboard arrives either natively (browser) via
+ * as tabs (or a split grid). Keyboard arrives either natively (browser) via
  * xterm's own handling, or relayed from the companion (Wallpaper Engine).
  */
 HUD.terminal = (function () {
   const { $, h } = HUD;
-  const sessions = new Map(); // id -> { id, term, fit, pane, title }
+  const sessions = new Map(); // id -> { id, term, fit, pane, title, activity }
   let activeId = null;
   let layout = 'tabs';
   let creating = false;
   try { layout = localStorage.getItem('hud.termLayout') || 'tabs'; } catch { /* storage unavailable */ }
 
-  function theme() {
-    const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#7da3ff';
-    return {
-      background: 'rgba(0,0,0,0)', foreground: '#e6e9f0', cursor: accent, cursorAccent: '#0b0e14',
-      selectionBackground: 'rgba(125,163,255,0.35)',
-      black: '#1c2130', red: '#ff7b86', green: '#9ece6a', yellow: '#e0af68', blue: '#7aa2f7', magenta: '#bb9af7', cyan: '#7dcfff', white: '#c0caf5',
-      brightBlack: '#565f89', brightRed: '#ff9aa2', brightGreen: '#b9f27c', brightYellow: '#ffcb6b', brightBlue: '#9ab8ff', brightMagenta: '#d0b3ff', brightCyan: '#a4e3ff', brightWhite: '#ffffff',
-    };
-  }
+  const THEME = {
+    background: 'rgba(0,0,0,0)', foreground: '#e4e4e4', cursor: '#f2f2f2', cursorAccent: '#0c0c0c',
+    selectionBackground: 'rgba(255,255,255,0.22)',
+    black: '#1e1e1e', red: '#e27878', green: '#a8c97f', yellow: '#d8c37c', blue: '#8fa8d6', magenta: '#b99ad6', cyan: '#8cc5c9', white: '#cfcfcf',
+    brightBlack: '#6a6a6a', brightRed: '#f29a9a', brightGreen: '#c3e19b', brightYellow: '#ecd99a', brightBlue: '#aec3ec', brightMagenta: '#d2b8ec', brightCyan: '#abdde0', brightWhite: '#ffffff',
+  };
 
   const active = () => sessions.get(activeId);
   const input = (id, data) => HUD.send({ t: 'term.input', id, data });
@@ -27,7 +24,11 @@ HUD.terminal = (function () {
   function prettyTitle(t) {
     // Git Bash sets "MINGW64:/c/Users/me/project" — show the folder name.
     const m = /^MINGW\d*:(.*)$/.exec(t || '');
-    if (m) { const p = m[1].replace(/\/+$/, ''); return p.split('/').pop() || p || '~'; }
+    if (m) {
+      const p = m[1].replace(/\/+$/, '');
+      if (!p || p === '~' || /^\/[a-z]\/Users\/[^/]+$/i.test(p)) return '~';
+      return p.split('/').pop();
+    }
     return t || 'bash';
   }
 
@@ -38,12 +39,12 @@ HUD.terminal = (function () {
     const term = new Terminal({
       fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--mono'),
       fontSize: Number(HUD.props.terminal_font_size) || 15,
-      lineHeight: 1.15,
+      lineHeight: 1.18,
       cursorBlink: true,
       cursorInactiveStyle: 'outline',
       allowTransparency: true,
       scrollback: 10000,
-      theme: theme(),
+      theme: THEME,
     });
     const fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
@@ -53,7 +54,7 @@ HUD.terminal = (function () {
     term.onTitleChange((t) => HUD.send({ t: 'term.title', id, title: t }));
     term.attachCustomKeyEventHandler((e) => (e.type !== 'keydown' || !shortcut(fromDomEvent(e))));
     pane.addEventListener('mousedown', () => setActive(id));
-    const s = { id, term, fit, pane, title, cols: 0, rows: 0 };
+    const s = { id, term, fit, pane, title, cols: 0, rows: 0, activity: false };
     sessions.set(id, s);
     return s;
   }
@@ -91,10 +92,11 @@ HUD.terminal = (function () {
   function closeTerminal(id) { HUD.send({ t: 'term.kill', id }); }
 
   function setActive(id) {
-    if (!sessions.has(id)) return;
+    const s = sessions.get(id);
+    if (!s) return;
     activeId = id;
+    s.activity = false;
     render();
-    const s = active();
     try { s.term.focus(); } catch { /* ignore */ }
   }
 
@@ -104,17 +106,34 @@ HUD.terminal = (function () {
     setActive(ids[(ids.indexOf(activeId) + dir + ids.length) % ids.length]);
   }
 
-  // ---------------------------------------------------------------- layout
-  function render() {
+  // ---------------------------------------------------------------- rendering
+  function renderTabs() {
     const tabs = $('#term-tabs');
     tabs.textContent = '';
+    let n = 0;
     for (const s of sessions.values()) {
-      tabs.append(h('div', { class: 'term-tab' + (s.id === activeId ? ' active' : ''), onmousedown: () => setActive(s.id) },
-        h('span', null, prettyTitle(s.title)),
-        h('button', { class: 'close', title: 'Close (Ctrl+Shift+W)', onmousedown: (e) => { e.stopPropagation(); closeTerminal(s.id); } }, '✕')));
+      n++;
+      const tab = h('div', {
+        class: 'term-tab' + (s.id === activeId ? ' active' : '') + (s.activity ? ' activity' : ''),
+        title: `${prettyTitle(s.title)} — Ctrl+Alt+${n}`,
+      },
+        h('span', { class: 'num' }, String(n)),
+        h('span', { class: 'label' }, prettyTitle(s.title)),
+        h('span', { class: 'dot' }),
+        h('button', { class: 'close', title: 'Close (Ctrl+Shift+W)' }, '✕'));
+      tab.addEventListener('mousedown', (e) => {
+        if (e.button === 1) { e.preventDefault(); closeTerminal(s.id); return; } // middle-click closes
+        if (e.target.closest('.close')) { e.stopPropagation(); closeTerminal(s.id); return; }
+        setActive(s.id);
+      });
+      tabs.append(tab);
     }
+  }
+
+  function render() {
+    renderTabs();
     const panes = $('#term-panes');
-    panes.className = `term-panes ${layout}`;
+    panes.className = `win-body term-panes ${layout}`;
     const n = sessions.size;
     const cols = layout === 'grid' ? (n <= 1 ? 1 : n <= 4 ? 2 : 3) : 1;
     panes.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
@@ -135,7 +154,7 @@ HUD.terminal = (function () {
 
   // ---------------------------------------------------------------- keys
   function fromDomEvent(e) {
-    return { vk: e.keyCode, ch: e.key.length === 1 ? e.key : '', shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey, native: true };
+    return { vk: e.keyCode, ch: e.key.length === 1 ? e.key : '', shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey };
   }
 
   async function paste() {
@@ -155,6 +174,11 @@ HUD.terminal = (function () {
   // Local shortcuts shared by both input paths. Returns true when handled.
   function shortcut(k) {
     const s = active();
+    if (k.ctrl && k.alt && !k.shift && !k.ch && k.vk >= 49 && k.vk <= 57) { // Ctrl+Alt+1..9
+      const id = [...sessions.keys()][k.vk - 49];
+      if (id) setActive(id);
+      return true;
+    }
     if (k.ctrl && k.shift && !k.alt) {
       switch (k.vk) {
         case 67: copy(); return true;                          // Ctrl+Shift+C
@@ -162,8 +186,8 @@ HUD.terminal = (function () {
         case 84: newTerminal(); return true;                   // Ctrl+Shift+T
         case 87: if (s) closeTerminal(s.id); return true;      // Ctrl+Shift+W
         case 9: cycle(-1); return true;                        // Ctrl+Shift+Tab
-        case 36: s && s.term.scrollToTop(); return true;
-        case 35: s && s.term.scrollToBottom(); return true;
+        case 36: if (s) s.term.scrollToTop(); return true;
+        case 35: if (s) s.term.scrollToBottom(); return true;
         case 71: toggleLayout(); return true;                  // Ctrl+Shift+G
       }
     }
@@ -178,7 +202,7 @@ HUD.terminal = (function () {
 
   function onRelayedKey(k) {
     const s = active();
-    if (!s || shortcut(k)) return;
+    if (shortcut(k) || !s) return;
     const seq = HUD.input.terminalSequence(k, s.term.modes.applicationCursorKeysMode);
     if (seq) { input(s.id, seq); s.term.scrollToBottom(); }
   }
@@ -193,12 +217,18 @@ HUD.terminal = (function () {
   function start() {
     $('#term-new').addEventListener('click', newTerminal);
     $('#term-layout').addEventListener('click', toggleLayout);
+    $('#term-tabs').addEventListener('dblclick', (e) => { if (!e.target.closest('.term-tab')) newTerminal(); });
     HUD.input.register({ el: $('#w-terminal'), onKey: onRelayedKey, onFocus: () => { try { active()?.term.focus(); } catch { /* ignore */ } } });
 
     HUD.on('state', (m) => sync(m.terms));
     HUD.on('terms', (m) => sync(m.terms));
     HUD.on('term.replay', (m) => { const s = sessions.get(m.id); if (s) { s.term.reset(); s.term.write(m.data); } });
-    HUD.on('term.data', (m) => sessions.get(m.id)?.term.write(m.data));
+    HUD.on('term.data', (m) => {
+      const s = sessions.get(m.id);
+      if (!s) return;
+      s.term.write(m.data);
+      if (m.id !== activeId && layout === 'tabs' && !s.activity) { s.activity = true; renderTabs(); }
+    });
     HUD.on('term.exit', (m) => { removeSession(m.id); render(); });
     HUD.on('disconnected', () => { for (const id of [...sessions.keys()]) removeSession(id); render(); });
 
@@ -208,7 +238,6 @@ HUD.terminal = (function () {
         for (const s of sessions.values()) s.term.options.fontSize = Number(p.terminal_font_size);
         requestAnimationFrame(fitAll);
       }
-      if (changed.includes('schemecolor')) for (const s of sessions.values()) s.term.options.theme = theme();
     });
     render();
   }
