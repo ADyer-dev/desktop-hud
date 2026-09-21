@@ -25,7 +25,8 @@ HUD.clock = (function () {
   // Audio-reactive RGB split on the day name, mirroring the background effect.
   function pulse() {
     requestAnimationFrame(pulse);
-    const ca = props.theme_audio === false ? 0 : Math.pow(HUD.audio.bass, 0.5) * 5;
+    const intensity = Number(props.theme_glitch ?? 25) / 100;
+    const ca = props.theme_audio === false ? 0 : Math.pow(HUD.audio.beat, 1.5) * 5 * intensity;
     $('#w-clock').style.setProperty('--ca', ca.toFixed(2));
   }
 

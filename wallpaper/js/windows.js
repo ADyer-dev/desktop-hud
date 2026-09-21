@@ -14,10 +14,13 @@ HUD.windows = (function () {
     clock:         { x: 0.325, y: 0.030, w: 0.350, h: 0.150 },
     terminal:      { x: 0.010, y: 0.020, w: 0.330, h: 0.680 },
     calendar:      { x: 0.010, y: 0.720, w: 0.150, h: 0.255 },
-    notifications: { x: 0.770, y: 0.020, w: 0.220, h: 0.420 },
-    todo:          { x: 0.770, y: 0.460, w: 0.220, h: 0.260 },
-    media:         { x: 0.385, y: 0.800, w: 0.230, h: 0.120 },
+    notifications: { x: 0.770, y: 0.020, w: 0.220, h: 0.390 },
+    todo:          { x: 0.770, y: 0.425, w: 0.220, h: 0.290 },
+    media:         { x: 0.770, y: 0.735, w: 0.220, h: 0.160 },
   };
+  // Bump when a widget's design changes enough that its saved rect no longer fits.
+  const LAYOUT_VERSION = 2;
+  const RESET_ON_UPGRADE = ['media']; // v2: media became a panel
 
   let layout = {};
   let zTop = 10;
@@ -93,7 +96,7 @@ HUD.windows = (function () {
   }
 
   function reset() {
-    layout = {};
+    layout = { _v: LAYOUT_VERSION };
     for (const el of wins()) el.style.zIndex = '';
     zTop = 10;
     applyAll();
@@ -123,7 +126,15 @@ HUD.windows = (function () {
     $('#dock-reset').addEventListener('click', reset);
     try { setLocked(localStorage.getItem('hud.layoutLocked') === '1'); } catch { setLocked(false); }
 
-    HUD.on('state', (m) => { layout = m.layout || {}; applyAll(); });
+    HUD.on('state', (m) => {
+      layout = m.layout || {};
+      if ((layout._v || 1) < LAYOUT_VERSION) {
+        for (const id of RESET_ON_UPGRADE) delete layout[id];
+        layout._v = LAYOUT_VERSION;
+        HUD.send({ t: 'store.set', key: 'layout', value: layout });
+      }
+      applyAll();
+    });
     HUD.on('store', (m) => { if (m.key === 'layout') { layout = m.value || {}; applyAll(); } });
     window.addEventListener('resize', applyAll);
     applyAll();

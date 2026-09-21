@@ -60,8 +60,10 @@ $src = Join-Path $Companion 'helper\HudHelper.cs'
 $exe = Join-Path $Companion 'helper\HudHelper.exe'
 if (-not (Test-Path $exe) -or (Get-Item $src).LastWriteTime -gt (Get-Item $exe).LastWriteTime) {
   Step 'Compiling HudHelper.exe'
-  $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-  & $csc -nologo -target:winexe -optimize "-out:$exe" -r:System.Windows.Forms.dll $src
+  $fw  = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+  $wmd = Join-Path $env:WINDIR 'System32\WinMetadata'
+  & (Join-Path $fw 'csc.exe') -nologo -target:winexe -optimize "-out:$exe" -r:System.Windows.Forms.dll `
+    "-r:$fw\System.Runtime.dll" "-r:$wmd\Windows.Foundation.winmd" "-r:$wmd\Windows.Media.winmd" "-r:$wmd\Windows.Storage.winmd" $src
   if ($LASTEXITCODE) { throw 'helper compile failed' }
 }
 
