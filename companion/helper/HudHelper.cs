@@ -368,15 +368,20 @@ static class HudHelper
             if (!isDown) {
                 // Swallow the key-up of anything whose key-down we swallowed.
                 if (swallowedDown[vk]) { swallowedDown[vk] = false; return (IntPtr)1; }
-            } else if (capture && !injected) {
+            } else if (!injected && (capture || vk == 0xC0)) { // idle typing elsewhere stays on the fast path
                 bool shift = Down(0x10), ctrl = Down(0x11), alt = Down(0x12);
                 bool win = Down(0x5B) || Down(0x5C);
-                if (!IsPassThrough(vk, alt, win) && DesktopIsForeground()) {
+                // ctrl+` is the wallpaper's "focus next widget" chord. it is relayed even while
+                // nothing is captured (flagged hot) so a widget can be reached without a click;
+                // still desktop-only, so other apps keep their own ctrl+` binding.
+                bool hot = !capture && vk == 0xC0 && ctrl && !alt && !win;
+                if ((capture || hot) && !IsPassThrough(vk, alt, win) && DesktopIsForeground()) {
                     swallowedDown[vk] = true;
                     string ch = Translate(vk, k.scanCode, shift);
                     Emit("{\"t\":\"key\",\"vk\":" + vk +
                          ",\"ch\":" + Json(ch) +
-                         ",\"shift\":" + B(shift) + ",\"ctrl\":" + B(ctrl) + ",\"alt\":" + B(alt) + "}");
+                         ",\"shift\":" + B(shift) + ",\"ctrl\":" + B(ctrl) + ",\"alt\":" + B(alt) +
+                         (hot ? ",\"hot\":true" : "") + "}");
                     return (IntPtr)1;
                 }
             }

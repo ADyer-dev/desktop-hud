@@ -81,8 +81,21 @@ iCal format**. Put it in `companion/config.json`:
 "calendar": { "icsUrls": ["https://calendar.google.com/calendar/ical/.../basic.ics"] }
 ```
 
-Outlook/iCloud "publish calendar" ICS links work too. Restart the companion
-(`stop-companion.ps1`, then `start-companion.vbs`) after editing config.
+List as many as you like – one entry per calendar. Where to find the link:
+
+- **Google** – one secret address per calendar (repeat for each calendar in the left sidebar).
+- **Outlook.com / Microsoft 365** – Settings → Calendar → *Shared calendars* → *Publish a
+  calendar* → copy the **ICS** link.
+- **iCloud** – Calendar app → share icon next to the calendar → *Public Calendar* → copy the
+  `webcal://` link (it is used as https).
+- **An exported file** – a full path such as `"C:\\Users\\you\\Documents\\work.ics"`. A file is
+  a snapshot: it only changes when you export again.
+
+The calendar section is applied **live**: save `config.json` and the widget updates within a
+couple of seconds – no companion restart, so terminal sessions are untouched. Links are
+re-fetched every `refreshMinutes` (default 10). The widget is read-only, and these links are
+secrets (anyone holding one can read that calendar); `config.json` is git-ignored. Other config
+sections still need a restart (`stop-companion.ps1`, then `start-companion.vbs`).
 
 ## Using it
 
@@ -110,22 +123,78 @@ open windows that can be docked too. A shell window started some other way can't
 running process moved into another program (Windows doesn't allow it), so dropping one on the
 widget opens a matching tab in the same folder and leaves the original window alone.
 
-Click a terminal, then type. Shortcuts (Windows Terminal-like):
+Click a terminal, then type – or skip the mouse: with the desktop focused (Win+D), **Ctrl+`**
+focuses the terminal, and pressing it again moves to the next widget (Shift reverses).
+Shortcuts (Windows Terminal-like):
 
 | Keys | Action |
 |---|---|
+| Ctrl+` / Ctrl+Shift+` | focus next / previous widget (works with nothing focused) |
 | Ctrl+Shift+T / Ctrl+Shift+P | new Bash / PowerShell tab |
 | Ctrl+Shift+O | pop the current tab out into a window |
 | Ctrl+Shift+W | close terminal |
 | Ctrl+Tab / Ctrl+Shift+Tab | next / previous |
 | Ctrl+Alt+1…9 | jump to tab N |
+| Ctrl+Alt+← / → | previous / next tab |
 | Ctrl+Shift+G or ◫ button | toggle tabs ↔ split grid |
-| Ctrl+C (with selection) / Ctrl+Shift+C | copy (select with the mouse) |
+| select with the mouse | copies on release ("Copied" flashes); Ctrl+C / Ctrl+Shift+C also copy |
 | Ctrl+V / Ctrl+Shift+V | paste |
 | Shift+PgUp/PgDn, Ctrl+Shift+Home/End | scroll |
 
-Todo box: Enter adds. Notes: Enter = newline. Esc or clicking elsewhere releases the keyboard.
+Full-screen apps that draw their own selection (Claude Code, tmux, vim) copy through the
+terminal's OSC 52 sequence, which the widget honours (write-only: programs can set the
+clipboard, never read it).
+
+**Todo / Notes / Issues.** Ctrl+Tab switches tabs, Tab moves between fields, Esc or clicking
+elsewhere releases the keyboard. Todo box: Enter adds. Notes: Enter = newline, Ctrl+N = new
+note. Long text wraps and the box grows with it (then scrolls, keeping the caret in view).
 Closing the last terminal spawns a fresh one.
+
+**Notifications.** Click a notification (or Ctrl+` to the widget, ↑↓, Enter) to open it. Toasts
+that carry a protocol deep link (Slack, Signal, Windows Security, …) open exactly what the real
+toast would – the conversation itself; the rest bring their app up. System toasts with nothing
+behind them just shake. The widget is a log, not a mirror: Slack withdraws a toast from Windows
+the moment the message is read on any device, so notifications are kept for
+`notifications.retainHours` (default 24; 0 = mirror Windows) after they are withdrawn – in
+memory only, so a companion restart starts again from what Windows still has. Slack only raises
+a toast when it isn't the focused window, and honours its own notification schedule/DND.
+
+**What survives an update.** Todos, notes, layout, issue drafts and view state (active tabs,
+terminal layout) live in `companion/data/store.json`; terminal sessions live in the companion
+process. Re-running `install.ps1` therefore only restarts the companion – ending every
+terminal session – when something the companion runs from changed (`companion/src`, the
+helper, `config.json`, packages). Wallpaper-only changes re-sync and reload with all sessions
+intact; `-Restart` forces a restart.
+
+### GitHub issues
+
+The **Issues** tab files an issue into one of your repos: type to filter the repo list
+(↑↓, Enter), Ctrl+L cycles the type, Enter in the title moves to the description,
+**Ctrl+Enter** files it, Ctrl+R reloads the repo list. The draft is saved as you type and a
+failed request never clears it; filed issues are listed underneath (click to open).
+
+Create a **fine-grained token** (GitHub → Settings → Developer settings): *Only select
+repositories*, permission **Issues: Read and write**, nothing else. Put it in
+`companion/config.json` (git-ignored) or the `HUD_GITHUB_TOKEN` environment variable, then
+restart the companion:
+
+```json
+{
+  "github": {
+    "token": "github_pat_…",
+    "repos": ["you/repo-one", "you/repo-two"],
+    "types": { "Bug": ["bug"], "Idea": ["enhancement"], "Task": ["task"], "Chore": ["chore"] },
+    "labels": []
+  }
+}
+```
+
+`repos` is the allowlist behind the picker – leave it empty to list every non-archived repo
+you own (a fine-grained token can still only file into the repos it was granted). `types`
+maps each chip to the labels it applies (set one to `null` to remove it); `labels` are added
+to every issue. Same model as `discord-feedback-to-issues`: the token never reaches the
+wallpaper, which only sends `{ repo, type, title, body }`; the companion re-validates the repo
+and type, cleans the text, refuses double submits and caps filing at 10/minute.
 
 ## Other config (`companion/config.json`)
 
@@ -133,7 +202,7 @@ Closing the last terminal spawns a fresh one.
 {
   "terminal": { "cwd": "C:\\Users\\you\\code", "default": "bash",
                 "profiles": { "powershell": { "shell": "pwsh.exe" } } },
-  "notifications": { "ignoreApps": ["Windows Security"], "max": 30 }
+  "notifications": { "ignoreApps": ["Windows Security"], "max": 30, "retainHours": 24 }
 }
 ```
 

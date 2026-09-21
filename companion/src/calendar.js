@@ -54,6 +54,17 @@ export class Calendar extends EventEmitter {
     this.timer = setInterval(() => this.refresh(), this.cfg.refreshMinutes * 60000);
   }
 
+  // applies an edited calendar section without a companion restart (a restart would end
+  // every terminal session). no-op when nothing changed; an emptied list clears the widget.
+  reconfigure(cfg) {
+    if (JSON.stringify(cfg) === JSON.stringify(this.cfg)) return false;
+    this.stop();
+    this.cfg = cfg;
+    if (cfg.icsUrls.length) this.start();
+    else { this.events = []; this.emit('changed', this.events); }
+    return true;
+  }
+
   async refresh() {
     const now = new Date();
     const from = new Date(now.getFullYear(), now.getMonth() - 1, 1);
@@ -61,7 +72,10 @@ export class Calendar extends EventEmitter {
     const all = [];
     for (const url of this.cfg.icsUrls) {
       try {
-        const data = await ical.async.fromURL(url);
+        // a published ics link, or a path to an exported .ics file on disk
+        // (icloud and outlook hand out webcal:// links, which are plain https underneath)
+        const src = url.replace(/^webcal:/i, 'https:');
+        const data = /^https?:\/\//i.test(src) ? await ical.async.fromURL(src) : await ical.async.parseFile(src);
         for (const ev of Object.values(data)) {
           if (ev.type === 'VEVENT' && ev.start && ev.status !== 'CANCELLED') all.push(...occurrences(ev, from, to));
         }

@@ -26,10 +26,21 @@ window.HUD = (function () {
   function on(type, fn) { (listeners[type] = listeners[type] || []).push(fn); }
   function emit(type, msg) { (listeners[type] || []).forEach((fn) => { try { fn(msg); } catch (e) { console.error(e); } }); }
   function send(msg) { if (connected) ws.send(JSON.stringify(msg)); }
-  function request(msg) {
+  // resolves null on timeout. network-backed requests (github) pass a longer one.
+  function request(msg, timeoutMs = 3000) {
     const reqId = ++reqSeq;
-    return new Promise((resolve) => { pending[reqId] = resolve; send({ ...msg, reqId }); setTimeout(() => { delete pending[reqId]; resolve(null); }, 3000); });
+    return new Promise((resolve) => { pending[reqId] = resolve; send({ ...msg, reqId }); setTimeout(() => { delete pending[reqId]; resolve(null); }, timeoutMs); });
   }
+
+  // view state (active tabs, terminal layout) lives in the companion store, not localStorage,
+  // so it survives wallpaper reloads, installer re-syncs and wallpaper engine cache resets.
+  // registered before any widget's 'state' handler, so widgets can read it while handling state.
+  let uiState = {};
+  on('state', (m) => { uiState = m.ui || {}; });
+  const ui = {
+    get: (k) => uiState[k],
+    set(k, v) { if (uiState[k] === v) return; uiState = { ...uiState, [k]: v }; send({ t: 'store.set', key: 'ui', value: uiState }); },
+  };
 
   function setStatus(text) {
     const el = $('#status');
@@ -80,5 +91,5 @@ window.HUD = (function () {
 
   const inWallpaperEngine = () => typeof window.wallpaperRegisterMediaPropertiesListener === 'function';
 
-  return { $, $$, h, uid, on, send, request, connect, onProps, props, isConnected: () => connected, inWallpaperEngine };
+  return { $, $$, h, uid, on, send, request, ui, connect, onProps, props, isConnected: () => connected, inWallpaperEngine };
 })();

@@ -11,6 +11,7 @@ import { Helper } from './helper.js';
 import { Notifications } from './notifications.js';
 import { Calendar } from './calendar.js';
 import { Store } from './store.js';
+import { GitHub } from './github.js';
 
 const LOG_FILE = path.join(DATA_DIR, 'companion.log');
 function log(msg) {
@@ -28,6 +29,7 @@ const helper = new Helper(log);
 const notifs = new Notifications(cfg.notifications, log);
 const calendar = new Calendar(cfg.calendar, log);
 const store = new Store();
+const github = new GitHub(cfg.github, log);
 const clients = new Set();
 
 // ---------------------------------------------------------------- security
@@ -78,8 +80,11 @@ function snapshot() {
     terms: terms.summary(),
     todos: store.data.todos,
     notes: store.data.notes,
+    github: store.data.github,
+    githubConfigured: github.configured,
     notifClearedAt: store.data.notifClearedAt,
     layout: store.data.layout,
+    ui: store.data.ui,
     nowPlaying: helper.nowPlaying,
     art: helper.art,
     notifs: notifs.items,
@@ -190,6 +195,17 @@ wss.on('connection', (ws) => {
         }
         break;
       case 'calendar.refresh': calendar.refresh(); break;
+      case 'notif.open': send(ws, { t: 'notif.opened', reqId: m.reqId, ok: await notifs.open(m.id) }); break;
+      // github: every reply carries reqId; failures go back as text for the widget to show
+      case 'gh.repos':
+        try { send(ws, { t: 'gh.repos', reqId: m.reqId, repos: await github.repos(!!m.refresh), types: Object.keys(github.types) }); }
+        catch (e) { log(`github: ${e.message}`); send(ws, { t: 'gh.repos', reqId: m.reqId, error: e.message, status: e.status || 0 }); }
+        break;
+      case 'gh.create':
+        try { send(ws, { t: 'gh.created', reqId: m.reqId, issue: await github.createIssue(m) }); }
+        catch (e) { log(`github: ${e.message}`); send(ws, { t: 'gh.created', reqId: m.reqId, error: e.message, status: e.status || 0 }); }
+        break;
+      case 'gh.open': github.open(m.url); break;
     }
   });
 
@@ -205,7 +221,8 @@ wss.on('connection', (ws) => {
 terms.on('data', (id, data) => broadcast({ t: 'term.data', id, data }));
 terms.on('exit', (id) => broadcast({ t: 'term.exit', id }));
 terms.on('changed', () => broadcast({ t: 'terms', terms: terms.summary() }));
-helper.on('key', (k) => { for (const c of clients) if (c.hud.capture) send(c, { t: 'key', ...k }); });
+// hot keys (the focus chord, relayed while nothing is captured) go to every wallpaper client
+helper.on('key', (k) => { for (const c of clients) if (c.hud.capture || (k.hot && c.hud.role === 'widget')) send(c, { t: 'key', ...k }); });
 helper.on('foreground', (desktop) => broadcast({ t: 'foreground', desktop }));
 helper.on('media', (np) => broadcast({ t: 'nowplaying', ...np }));
 helper.on('art', (data) => broadcast({ t: 'art', data }));
@@ -213,6 +230,18 @@ helper.on('move', (w) => {
   if (!isShellWindow(w)) return;
   if (w.phase === 'start') broadcast({ t: 'term.dragging', on: true });
   else onWindowDropped(w);
+});
+// the calendar section of config.json is applied live, so adding a calendar never costs the
+// terminal sessions a restart would. polled (watchFile) because editors replace the file on
+// save, which drops fs.watch handles. a half-saved file just fails to parse and is retried.
+fs.watchFile(path.join(ROOT, 'config.json'), { interval: 2000 }, () => {
+  try {
+    const next = loadConfig().calendar;
+    if (!calendar.reconfigure(next)) return;
+    cfg.calendar = next;
+    log(`calendar: config reloaded (${next.icsUrls.length} source(s))`);
+    broadcast({ t: 'calendar.configured', on: next.icsUrls.length > 0 });
+  } catch (e) { log(`config reload: ${e.message}`); }
 });
 notifs.on('changed', (items) => broadcast({ t: 'notifs', items }));
 calendar.on('changed', (events) => broadcast({ t: 'events', events }));

@@ -111,6 +111,9 @@ body.layout-locked .win.frameless:hover { border-color: transparent; }
 }
 .hud-input:focus, .hud-input.editing { border-color: rgb(var(--accent-rgb) / .45); background: rgb(255 255 255 / .07); }
 .hud-input::placeholder { color: var(--text-faint); }
+/* textareas sized by js (todo.js autoGrow): no manual resize grip, and no scrollbar flash while they still fit */
+textarea.hud-input, .note textarea { display: block; resize: none; overflow-y: auto; flex: none; }
+textarea.hud-input.autogrow { max-height: calc(132px * var(--scale)); line-height: 1.35; }
 .empty { color: var(--text-faint); font-size: .92em; padding: .5em 0; }
 
 /* ---------------------------------------------------------------- clock (hero) */
@@ -213,17 +216,61 @@ body.layout-locked .win.frameless:hover { border-color: transparent; }
 .todo-item:hover .todo-del { opacity: 1; }
 .todo-del:hover { color: var(--danger); }
 .notes-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(150px * var(--scale)), 1fr)); gap: .6em; overflow-y: auto; flex: 1; align-content: start; }
-.note { position: relative; border-radius: 9px; padding: .35em; background: var(--note, #eee); }
-.note textarea { background: transparent; border: 1px solid transparent; color: #161616; resize: none; height: calc(110px * var(--scale)); font-size: .95em; line-height: 1.35; padding: .4em; }
+/* notes in one grid row share its height: keep the tools pinned to the bottom of the taller card */
+.note { position: relative; border-radius: 9px; padding: .35em; background: var(--note, #eee); display: flex; flex-direction: column; }
+/* height is set by todo.js (auto-grow) between these bounds; past the max the note scrolls and the caret is kept in view */
+.note textarea { background: transparent; border: 1px solid transparent; color: #161616; min-height: calc(110px * var(--scale)); max-height: calc(320px * var(--scale)); font-size: .95em; line-height: 1.35; padding: .4em; }
 .note textarea.editing { background: rgb(255 255 255 / .3); border-color: rgb(0 0 0 / .15); }
-.note-tools { display: flex; justify-content: space-between; padding: 0 .2em; }
+.note-tools { display: flex; justify-content: space-between; padding: 0 .2em; margin-top: auto; }
 .note-tools button { color: rgb(0 0 0 / .45); font-size: .8em; padding: .1em .3em; border-radius: 4px; }
 .note-tools button:hover { color: #000; background: rgb(0 0 0 / .08); }
+
+/* ---------------------------------------------------------------- github issues tab */
+.tab-body[data-body="issues"] { overflow-y: auto; gap: .5em; }
+.gh-form { display: flex; flex-direction: column; gap: .5em; flex: 1 0 auto; min-height: 0; }
+.gh-setup code { font-family: var(--mono); font-size: .92em; color: var(--text-dim); }
+.gh-repo { position: relative; }
+/* dropdown built from plain elements: native <select> popups do not render inside wallpaper engine */
+.gh-repo-list {
+  position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 4px); max-height: calc(190px * var(--scale)); overflow-y: auto;
+  background: rgb(18 18 20 / .97); border: 1px solid var(--line-strong); border-radius: 8px; padding: .25em;
+  box-shadow: 0 14px 30px -10px rgb(0 0 0 / .7);
+}
+.gh-repo-row { display: flex; align-items: center; gap: .6em; padding: .4em .6em; border-radius: 6px; cursor: pointer; font-size: .93em; }
+.gh-repo-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gh-repo-row .tag { font-size: .78em; color: var(--text-faint); }
+.gh-repo-row:hover { background: rgb(255 255 255 / .05); }
+.gh-repo-row.hi { background: rgb(var(--accent-rgb) / .14); }
+.gh-repo-list .empty { padding: .4em .6em; }
+.gh-types { display: flex; flex-wrap: wrap; gap: .35em; }
+.gh-type { font-size: .8em; color: var(--text-dim); padding: .3em .75em; border-radius: 999px; border: 1px solid var(--line); transition: background .15s, color .15s, border-color .15s; }
+.gh-type:hover { color: var(--text); background: rgb(255 255 255 / .06); }
+.gh-type.active { color: var(--text); border-color: rgb(var(--accent-rgb) / .5); background: rgb(var(--accent-rgb) / .12); }
+/* the description takes the leftover height and scrolls inside (caret reveal keeps typing visible) */
+textarea.gh-body { flex: 1 0 calc(84px * var(--scale)); line-height: 1.4; }
+.gh-status { font-size: .86em; color: var(--text-dim); min-height: 1.3em; word-break: break-word; }
+.gh-status.error { color: var(--danger); }
+.gh-status.ok { color: #a8e6cf; }
+#gh-submit:disabled { opacity: .4; cursor: default; }
+.gh-recent { flex: none; border-top: 1px solid var(--line); padding-top: .35em; }
+.gh-recent:empty { display: none; }
+.gh-recent-row { display: flex; gap: .6em; padding: .3em .15em; font-size: .88em; cursor: pointer; color: var(--text-dim); border-radius: 5px; }
+.gh-recent-row:hover { color: var(--text); background: rgb(255 255 255 / .04); }
+.gh-recent-row .ref { font-family: var(--mono); font-size: .92em; color: var(--text-faint); white-space: nowrap; }
+.gh-recent-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------------------------------------------------------------- notifications */
 .notif-list { overflow-y: auto; padding-top: .3em; }
 .notif { display: flex; gap: .75em; padding: .65em .1em; border-bottom: 1px solid rgb(255 255 255 / .045); }
 .notif:last-child { border-bottom: 0; }
+/* rows open their app on click / enter */
+.notif { cursor: pointer; border-radius: 7px; transition: background .15s; }
+.notif:hover { background: rgb(255 255 255 / .04); }
+.notif.sel { background: rgb(var(--accent-rgb) / .1); box-shadow: inset 2px 0 0 rgb(var(--accent-rgb) / .6); }
+.notif.opening { opacity: .55; }
+.notif.nope { animation: nope .4s; }
+@keyframes nope { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+#w-notifications { outline: none; }
 .notif.fresh { animation: flash 1.6s var(--ease); }
 @keyframes flash { from { background: rgb(255 255 255 / .12); } to { background: transparent; } }
 .notif-avatar { width: 2em; height: 2em; border-radius: 50%; flex: none; display: grid; place-items: center; font-family: var(--font-label); font-size: .8em; color: #111; background: #e8e8e8; }

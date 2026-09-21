@@ -91,6 +91,8 @@ HUD.calendar = (function () {
     });
     HUD.on('state', (m) => { events = m.events; configured = m.calendarConfigured; render(); });
     HUD.on('events', (m) => { events = m.events; render(); });
+    // calendars were added/removed in config.json while running (applied without a restart)
+    HUD.on('calendar.configured', (m) => { configured = m.on; render(); });
     // Keep "now"/"past" styling and the month fresh across midnight.
     setInterval(() => {
       const today = new Date();

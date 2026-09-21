@@ -33,6 +33,19 @@ const DEFAULTS = {
     pollSeconds: 4,
     max: 30,
     ignoreApps: [],
+    // hours to keep a notification after its app withdraws it from windows (slack does this
+    // the moment a message is read anywhere). 0 = mirror windows exactly.
+    retainHours: 24,
+  },
+  github: {
+    // fine-grained pat with "issues: read and write" on just the repos you file into
+    // (or set HUD_GITHUB_TOKEN instead). empty = the issues tab shows setup help.
+    token: '',
+    // "owner/repo" allowlist for the repo picker. empty = every non-archived repo you own.
+    repos: [],
+    // issue type -> labels applied. set a type to null in config.json to remove it.
+    types: { Bug: ['bug'], Idea: ['enhancement'], Task: ['task'] },
+    labels: [], // labels added to every issue
   },
 };
 

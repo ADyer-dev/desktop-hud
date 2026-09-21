@@ -65,16 +65,33 @@
       <header class="win-bar">
         <button class="bar-tab active" data-tab="todos">Todo <span class="count" id="todo-count"></span></button>
         <button class="bar-tab" data-tab="notes">Notes</button>
+        <button class="bar-tab" data-tab="issues" title="File a GitHub issue">Issues</button>
         <span class="spacer"></span>
         <button class="bar-btn" id="todo-clear" title="Remove completed">Clear done</button>
         <button class="bar-btn hidden" id="note-new" title="New sticky note">+ Note</button>
+        <button class="bar-btn hidden" id="gh-submit" title="File the issue (Ctrl+Enter)">File issue</button>
       </header>
       <div class="win-body tab-body" data-body="todos">
-        <input id="todo-input" class="hud-input" placeholder="Add a task…" autocomplete="off" spellcheck="false">
+        <!-- a one-row textarea (not an input) so long tasks wrap and the box grows; enter still adds -->
+        <textarea id="todo-input" class="hud-input autogrow" rows="1" data-single placeholder="Add a task…" autocomplete="off" spellcheck="false"></textarea>
         <ul class="todo-list" id="todo-list"></ul>
       </div>
       <div class="win-body tab-body hidden" data-body="notes">
         <div class="notes-grid" id="notes-grid"></div>
+      </div>
+      <div class="win-body tab-body hidden" data-body="issues">
+        <div class="gh-setup empty hidden" id="gh-setup">No GitHub token yet. Add <code>"github": { "token": "…" }</code> (fine-grained PAT, Issues: read and write) to <code>companion/config.json</code> and restart the companion.</div>
+        <div class="gh-form" id="gh-form">
+          <div class="gh-repo">
+            <input id="gh-repo" class="hud-input" placeholder="Repository — type to filter, ↑↓ Enter" spellcheck="false">
+            <ul class="gh-repo-list hidden" id="gh-repo-list"></ul>
+          </div>
+          <div class="gh-types" id="gh-types"></div>
+          <textarea id="gh-title" class="hud-input autogrow" rows="1" data-single placeholder="Issue title" spellcheck="false"></textarea>
+          <textarea id="gh-body" class="hud-input gh-body" placeholder="Description (markdown)" spellcheck="false"></textarea>
+          <div class="gh-status" id="gh-status"></div>
+        </div>
+        <ul class="gh-recent" id="gh-recent"></ul>
       </div>
     </section>
 
@@ -126,6 +143,7 @@
   <script src="js/clock.js"></script>
   <script src="js/calendar.js"></script>
   <script src="js/media.js"></script>
+  <script src="js/issues.js"></script>
   <script src="js/todo.js"></script>
   <script src="js/notifications.js"></script>
   <script src="js/terminal.js"></script>
