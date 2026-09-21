@@ -1,0 +1,8 @@
+companion/runtime/
+companion/node_modules/
+companion/data/
+companion/config.json
+companion/helper/*.exe
+wallpaper/config.js
+wallpaper/vendor/
+start-companion.vbs

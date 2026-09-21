@@ -1,0 +1,82 @@
+/* Shared namespace, companion bridge, and Wallpaper Engine property plumbing. */
+window.HUD = (function () {
+  const cfg = window.HUD_CONFIG || {};
+  const query = new URLSearchParams(location.search);
+  const PORT = cfg.port || Number(query.get('port')) || 17865;
+  const TOKEN = cfg.token || query.get('token') || '';
+
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const $$ = (sel, root) => [...(root || document).querySelectorAll(sel)];
+  function h(tag, attrs, ...children) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (k === 'class') el.className = v;
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else if (v !== false && v != null) el.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of children.flat()) if (c != null) el.append(c);
+    return el;
+  }
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+  // ------------------------------------------------------------ bridge
+  const listeners = {};
+  let ws = null, connected = false, reqSeq = 0;
+  const pending = {};
+  function on(type, fn) { (listeners[type] = listeners[type] || []).push(fn); }
+  function emit(type, msg) { (listeners[type] || []).forEach((fn) => { try { fn(msg); } catch (e) { console.error(e); } }); }
+  function send(msg) { if (connected) ws.send(JSON.stringify(msg)); }
+  function request(msg) {
+    const reqId = ++reqSeq;
+    return new Promise((resolve) => { pending[reqId] = resolve; send({ ...msg, reqId }); setTimeout(() => { delete pending[reqId]; resolve(null); }, 3000); });
+  }
+
+  function setStatus(text) {
+    const el = $('#status');
+    el.textContent = text || '';
+    el.classList.toggle('hidden', !text);
+  }
+
+  function connect() {
+    if (!TOKEN) { setStatus('No companion token — run install.ps1'); return; }
+    ws = new WebSocket(`ws://127.0.0.1:${PORT}`);
+    ws.onopen = () => ws.send(JSON.stringify({ t: 'hello', token: TOKEN }));
+    ws.onmessage = (e) => {
+      const msg = JSON.parse(e.data);
+      if (msg.t === 'state' && !connected) { connected = true; setStatus(''); emit('connected'); }
+      if (msg.reqId && pending[msg.reqId]) { pending[msg.reqId](msg); delete pending[msg.reqId]; }
+      emit(msg.t, msg);
+    };
+    ws.onclose = (e) => {
+      const was = connected;
+      connected = false;
+      if (was) emit('disconnected');
+      setStatus(e.code === 4003 ? 'Companion rejected token — re-run install.ps1' : 'Companion offline — start it with start-companion.vbs');
+      setTimeout(connect, 2000);
+    };
+  }
+
+  // ------------------------------------------------------------ WE properties
+  const props = {};
+  const propHandlers = [];
+  function onProps(fn) { propHandlers.push(fn); fn(props, Object.keys(props)); }
+  window.wallpaperPropertyListener = {
+    applyUserProperties(p) {
+      const changed = [];
+      for (const [k, v] of Object.entries(p)) { props[k] = v.value; changed.push(k); }
+      propHandlers.forEach((fn) => fn(props, changed));
+    },
+  };
+  // Defaults for running in a normal browser (from project.json).
+  const DEFAULTS = {
+    schemecolor: '0.49 0.64 1', background_image: '', background_video: '', background_dim: 35, background_blur: 0,
+    panel_opacity: 72, ui_scale: 100, side_width: 460, icon_gutter: 0, bottom_gutter: 56, terminal_font_size: 15,
+    clock_24h: false, clock_seconds: true, show_clock: true, show_calendar: true, show_media: true,
+    show_todo: true, show_notifications: true, show_terminal: true,
+  };
+  Object.assign(props, DEFAULTS);
+
+  const inWallpaperEngine = () => typeof window.wallpaperRegisterMediaPropertiesListener === 'function';
+
+  return { $, $$, h, uid, on, send, request, connect, onProps, props, isConnected: () => connected, inWallpaperEngine };
+})();

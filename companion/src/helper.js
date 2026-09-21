@@ -1,0 +1,85 @@
+import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import path from 'node:path';
+import fs from 'node:fs';
+import { ROOT } from './config.js';
+
+const EXE = path.join(ROOT, 'helper', 'HudHelper.exe');
+
+// Supervises HudHelper.exe (keyboard capture, clipboard, media keys).
+export class Helper extends EventEmitter {
+  constructor(log) {
+    super();
+    this.log = log;
+    this.proc = null;
+    this.capture = false;
+    this.desktopForeground = false;
+    this.pendingClip = [];
+    this.stopped = false;
+  }
+
+  start() {
+    if (!fs.existsSync(EXE)) {
+      this.log(`helper missing (${EXE}) — keyboard capture disabled. Run install.ps1.`);
+      return;
+    }
+    const proc = spawn(EXE, [], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    this.proc = proc;
+    let buf = '';
+    proc.stdout.setEncoding('utf8');
+    proc.stdout.on('data', (chunk) => {
+      buf += chunk;
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (line) this.#handle(line);
+      }
+    });
+    proc.on('exit', (code) => {
+      this.proc = null;
+      if (this.stopped) return;
+      this.log(`helper exited (${code}); restarting in 2s`);
+      setTimeout(() => this.start(), 2000);
+    });
+    proc.stdin.on('error', () => {});
+    if (this.capture) this.#send('capture 1');
+  }
+
+  #handle(line) {
+    let msg;
+    try { msg = JSON.parse(line); } catch { return; }
+    if (msg.t === 'key') this.emit('key', msg);
+    else if (msg.t === 'fg' || msg.t === 'ready') {
+      if (msg.desktop !== this.desktopForeground) {
+        this.desktopForeground = msg.desktop;
+        this.emit('foreground', msg.desktop);
+      }
+    } else if (msg.t === 'clip') this.pendingClip.shift()?.(msg.text);
+    else if (msg.t === 'error') this.log(`helper error: ${msg.message}`);
+  }
+
+  #send(line) { this.proc?.stdin.write(line + '\n'); }
+
+  setCapture(on) {
+    if (on === this.capture) return;
+    this.capture = on;
+    this.#send(`capture ${on ? 1 : 0}`);
+  }
+
+  media(action) {
+    if (['playpause', 'next', 'prev'].includes(action)) this.#send(`media ${action}`);
+  }
+
+  setClipboard(text) { this.#send(`clipset ${Buffer.from(String(text), 'utf8').toString('base64')}`); }
+
+  getClipboard() {
+    if (!this.proc) return Promise.resolve('');
+    return new Promise((resolve) => {
+      this.pendingClip.push(resolve);
+      this.#send('clipget');
+    });
+  }
+
+  stop() { this.stopped = true; this.proc?.stdin.end(); }
+}
