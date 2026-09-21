@@ -1,0 +1,151 @@
+<#
+.SYNOPSIS
+  Sets up Desktop HUD: companion runtime + deps, native helper, token, and the
+  Wallpaper Engine project. Safe to re-run any time (e.g. after editing the
+  wallpaper source) - it only fills in what's missing and re-syncs files.
+
+.PARAMETER NoStartup   Don't register the companion to start at logon.
+.PARAMETER NoStart     Don't (re)start the companion at the end.
+.PARAMETER WallpaperEngineDir  Override WE install dir if auto-detect fails.
+#>
+param(
+  [switch]$NoStartup,
+  [switch]$NoStart,
+  [string]$WallpaperEngineDir
+)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+$Root      = $PSScriptRoot
+$Companion = Join-Path $Root 'companion'
+$Wallpaper = Join-Path $Root 'wallpaper'
+$NodeDir   = Join-Path $Companion 'runtime\node'
+$Node      = Join-Path $NodeDir 'node.exe'
+$NodeVer   = 'v24.21.0'
+
+function Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
+
+# ---------------------------------------------------------------- 1. Node runtime (portable, no system install)
+if (-not (Test-Path $Node)) {
+  Step "Downloading portable Node $NodeVer"
+  $zip = Join-Path $env:TEMP "node-$NodeVer.zip"
+  Invoke-WebRequest "https://nodejs.org/dist/$NodeVer/node-$NodeVer-win-x64.zip" -OutFile $zip
+  $tmp = Join-Path $env:TEMP "node-$NodeVer-extract"
+  Expand-Archive $zip -DestinationPath $tmp -Force
+  New-Item -ItemType Directory -Force (Split-Path $NodeDir) | Out-Null
+  Move-Item (Join-Path $tmp "node-$NodeVer-win-x64") $NodeDir
+  Remove-Item $zip, $tmp -Recurse -Force
+}
+$env:PATH = "$NodeDir;$env:PATH"
+
+# ---------------------------------------------------------------- 2. npm deps
+if (-not (Test-Path (Join-Path $Companion 'node_modules\ws'))) {
+  Step 'Installing companion packages'
+  Push-Location $Companion
+  try { & (Join-Path $NodeDir 'npm.cmd') install --no-fund --no-audit; if ($LASTEXITCODE) { throw 'npm install failed' } }
+  finally { Pop-Location }
+}
+
+# ---------------------------------------------------------------- 3. stop a running companion (frees the helper exe + port)
+$pidFile = Join-Path $Companion 'data\companion.pid'
+if (Test-Path $pidFile) {
+  $old = Get-Content $pidFile -ErrorAction SilentlyContinue
+  $p = Get-Process -Id $old -ErrorAction SilentlyContinue
+  if ($p -and $p.ProcessName -eq 'node') { Step "Stopping running companion (pid $old)"; Stop-Process -Id $old -Force; Start-Sleep -Milliseconds 800 }
+}
+Get-Process HudHelper -ErrorAction SilentlyContinue | Stop-Process -Force
+
+# ---------------------------------------------------------------- 4. native helper (keyboard relay, clipboard, media keys)
+$src = Join-Path $Companion 'helper\HudHelper.cs'
+$exe = Join-Path $Companion 'helper\HudHelper.exe'
+if (-not (Test-Path $exe) -or (Get-Item $src).LastWriteTime -gt (Get-Item $exe).LastWriteTime) {
+  Step 'Compiling HudHelper.exe'
+  $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+  & $csc -nologo -target:winexe -optimize "-out:$exe" -r:System.Windows.Forms.dll $src
+  if ($LASTEXITCODE) { throw 'helper compile failed' }
+}
+
+# ---------------------------------------------------------------- 5. config + token
+$cfgPath = Join-Path $Companion 'config.json'
+if (Test-Path $cfgPath) { $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json } else { $cfg = [pscustomobject]@{} }
+if (-not $cfg.PSObject.Properties['port'])  { $cfg | Add-Member port 17865 }
+if (-not $cfg.PSObject.Properties['token'] -or -not $cfg.token) {
+  Step 'Generating companion token'
+  $bytes = New-Object byte[] 32
+  [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+  $cfg | Add-Member -Force token (($bytes | ForEach-Object { $_.ToString('x2') }) -join '')
+}
+if (-not $cfg.PSObject.Properties['calendar']) { $cfg | Add-Member calendar ([pscustomobject]@{ icsUrls = @() }) }
+$utf8 = New-Object Text.UTF8Encoding $false  # no BOM (PS 5.1's -Encoding UTF8 adds one)
+[IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json -Depth 6), $utf8)
+
+# ---------------------------------------------------------------- 6. wallpaper assets
+Step 'Vendoring xterm.js'
+$vendor = Join-Path $Wallpaper 'vendor'
+New-Item -ItemType Directory -Force $vendor | Out-Null
+$nm = Join-Path $Companion 'node_modules\@xterm'
+Copy-Item (Join-Path $nm 'xterm\lib\xterm.js'), (Join-Path $nm 'xterm\css\xterm.css'),
+          (Join-Path $nm 'addon-fit\lib\addon-fit.js'), (Join-Path $nm 'addon-web-links\lib\addon-web-links.js') $vendor -Force
+[IO.File]::WriteAllText((Join-Path $Wallpaper 'config.js'), "window.HUD_CONFIG = { port: $($cfg.port), token: '$($cfg.token)' };", $utf8)
+
+# ---------------------------------------------------------------- 7. copy into Wallpaper Engine
+if (-not $WallpaperEngineDir) {
+  $candidates = @()
+  $steam = (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
+  if ($steam) {
+    $candidates += Join-Path $steam 'steamapps\common\wallpaper_engine'
+    $vdf = Join-Path $steam 'steamapps\libraryfolders.vdf'
+    if (Test-Path $vdf) {
+      Select-String -Path $vdf -Pattern '"path"\s+"([^"]+)"' | ForEach-Object {
+        $candidates += Join-Path ($_.Matches[0].Groups[1].Value -replace '\\\\', '\') 'steamapps\common\wallpaper_engine'
+      }
+    }
+  }
+  $WallpaperEngineDir = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+}
+if ($WallpaperEngineDir) {
+  $dest = Join-Path $WallpaperEngineDir 'projects\myprojects\desktop-hud'
+  Step "Syncing wallpaper to $dest"
+  robocopy $Wallpaper $dest /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+  if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
+} else {
+  Write-Warning 'Wallpaper Engine not found. Open it and use "Open wallpaper" on wallpaper\index.html, or pass -WallpaperEngineDir.'
+}
+
+# ---------------------------------------------------------------- 8. launcher + startup
+$vbs = Join-Path $Root 'start-companion.vbs'
+@"
+' Starts the Desktop HUD companion with no console window.
+Set sh = CreateObject("WScript.Shell")
+sh.CurrentDirectory = "$Companion"
+sh.Run """$Node"" src\server.js", 0, False
+"@ | Set-Content $vbs -Encoding ASCII
+
+$startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'Desktop HUD companion.lnk'
+if (-not $NoStartup) {
+  Step 'Registering companion to start at logon'
+  $ws = New-Object -ComObject WScript.Shell
+  $lnk = $ws.CreateShortcut($startup)
+  $lnk.TargetPath = Join-Path $env:WINDIR 'System32\wscript.exe'
+  $lnk.Arguments = "`"$vbs`""
+  $lnk.WorkingDirectory = $Companion
+  $lnk.Save()
+}
+
+if (-not $NoStart) {
+  Step 'Starting companion'
+  Start-Process (Join-Path $env:WINDIR 'System32\wscript.exe') "`"$vbs`""
+  Start-Sleep -Seconds 2
+  try {
+    Invoke-WebRequest "http://127.0.0.1:$($cfg.port)/" -UseBasicParsing -TimeoutSec 3 | Out-Null
+    Write-Host "Companion is up on http://127.0.0.1:$($cfg.port)" -ForegroundColor Green
+  } catch {
+    Write-Warning "Companion didn't answer yet - check companion\data\companion.log"
+  }
+}
+
+Write-Host ''
+Write-Host 'Done. In Wallpaper Engine: Installed tab -> "Desktop HUD" (under your projects).' -ForegroundColor Green
+Write-Host "Browser preview/dev: http://127.0.0.1:$($cfg.port)/?token=$($cfg.token)"
+
+exit 0
