@@ -165,8 +165,8 @@ HUD.todo = (function () {
 
     target = HUD.input.register({
       el: $('#w-todo'),
-      // repo rows and type chips are part of the issue form: clicking them keeps the keyboard
-      accepts: (t) => t.matches('input, textarea') || !!t.closest('.gh-repo-row, .gh-type'),
+      // repo/label rows and label chips are part of the issue form: clicking them keeps the keyboard
+      accepts: (t) => t.matches('input, textarea') || !!t.closest('.gh-repo-row, .gh-chip'),
       // focused from the keyboard (ctrl+`): there was no click to choose a field
       onFocus: () => { if (!editing) setEditing(defaultField()); },
       onBlur: () => setEditing(null),
@@ -185,7 +185,7 @@ HUD.todo = (function () {
     });
     // Pick the concrete element on press (after the input manager focuses the widget).
     $('#w-todo').addEventListener('mousedown', (e) => {
-      if (e.target.closest('.gh-type')) return; // chips keep the current field
+      if (e.target.closest('.gh-chip')) return; // chips keep the current field
       const el = e.target.closest('input, textarea');
       setEditing(el || null);
     });

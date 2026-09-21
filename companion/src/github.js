@@ -2,8 +2,9 @@ import { spawn } from 'node:child_process';
 
 // github issues for the hud's "issues" tab. mirrors discord-feedback-to-issues: the token
 // lives only here (never in the wallpaper), the repo must come from a server-side list,
-// labels come from a server-side type map, and user text is cleaned before it is sent.
-// the wallpaper only ever sends { repo, type, title, body }.
+// labels must exist in that repo (checked against github's own list, never trusted from the
+// client), and user text is cleaned before it is sent.
+// the wallpaper only ever sends { repo, labels, title, body }.
 
 const API = 'https://api.github.com';
 const TIMEOUT_MS = 10_000;
@@ -14,6 +15,8 @@ const REPO_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
 const ISSUE_URL = /^https:\/\/github\.com\/[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}\/issues\/\d{1,9}$/;
 const MAX_BODY = 60_000; // github caps bodies at 65536 chars; leave room for the footer
 const MAX_PER_MINUTE = 10; // a stuck key or a rogue client cannot flood a repo
+const MAX_LABELS = 20;     // per issue; github itself has no hard cap worth reaching
+const MAX_PAGES = 3;       // list endpoints: 300 repos / labels is plenty for one account
 
 // carries the http status so callers can tell auth problems (expired pat) from
 // transient ones. status 0 = network/timeout or a local validation failure.
@@ -41,11 +44,9 @@ export class GitHub {
     // config first; the env var keeps the pat out of config.json for anyone who prefers that
     this.token = String(cfg.token || process.env.HUD_GITHUB_TOKEN || '').trim();
     this.allowlist = (cfg.repos || []).filter((r) => validRepo(r) || (log(`github: ignoring bad repo "${r}"`), false));
-    // type key -> labels. keys are what the wallpaper shows; labels never come from the client.
-    this.types = Object.fromEntries(Object.entries(cfg.types || {})
-      .filter(([, labels]) => Array.isArray(labels) && labels.every((l) => typeof l === 'string' && l.length > 0 && l.length <= 50)));
     this.baseLabels = (cfg.labels || []).filter((l) => typeof l === 'string' && l);
-    this.cache = null; // { at, repos }
+    this.cache = null;           // { at, repos }
+    this.labelCache = new Map(); // repo -> { at, labels }
     this.recent = [];  // timestamps of recent creates, for the rate limit
     this.inflight = false;
   }
@@ -78,13 +79,26 @@ export class GitHub {
     return res.json();
   }
 
-  // repos the tab may file into: the config allowlist when set, otherwise the token owner's
-  // own non-archived repos with issues enabled (most recently pushed first, one page of 100).
+  // a paged list endpoint, up to MAX_PAGES pages; stops early on a short page
+  async #list(route) {
+    const out = [];
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const batch = await this.#api('GET', `${route}${route.includes('?') ? '&' : '?'}per_page=100&page=${page}`);
+      if (!Array.isArray(batch)) break;
+      out.push(...batch);
+      if (batch.length < 100) break;
+    }
+    return out;
+  }
+
+  // repos the tab may file into: the config allowlist when set, otherwise every non-archived
+  // repo with issues enabled that the token can reach (owned, collaborator or org member; a
+  // fine-grained token already narrows that to the repos it was granted), recently pushed first.
   async repos(force) {
     if (!this.configured) throw new GitHubError(0, 'no github token configured');
     if (this.allowlist.length) return this.allowlist.map((repo) => ({ repo }));
     if (!force && this.cache && Date.now() - this.cache.at < REPO_CACHE_MS) return this.cache.repos;
-    const list = await this.#api('GET', '/user/repos?affiliation=owner&sort=pushed&per_page=100');
+    const list = await this.#list('/user/repos?sort=pushed');
     const repos = list
       .filter((r) => !r.archived && r.has_issues && validRepo(r.full_name))
       .map((r) => ({ repo: r.full_name, private: !!r.private }));
@@ -92,14 +106,41 @@ export class GitHub {
     return repos;
   }
 
-  // creates the issue and resolves { number, url, repo, title }. throws GitHubError with a
-  // message that is safe to show in the widget.
-  async createIssue({ repo, type, title, body }) {
+  // the labels a repo defines, for the widget's picker: { name, color (6 hex), description }.
+  // cached per repo like the repo list; the repo must be one the picker may file into.
+  async labels(repo, force) {
     if (!this.configured) throw new GitHubError(0, 'no github token configured');
-    // re-validate against the server-side list; the client's dropdown is not a control
     const allowed = await this.repos(false);
     if (!validRepo(repo) || !allowed.some((r) => r.repo === repo)) throw new GitHubError(0, 'repo is not in the allowed list');
-    if (type != null && type !== '' && !Object.hasOwn(this.types, type)) throw new GitHubError(0, 'unknown issue type');
+    const hit = this.labelCache.get(repo);
+    if (!force && hit && Date.now() - hit.at < REPO_CACHE_MS) return hit.labels;
+    const list = await this.#list(`/repos/${repo}/labels`);
+    const labels = list
+      .filter((l) => typeof l.name === 'string' && l.name.length > 0 && l.name.length <= 50)
+      .map((l) => ({
+        name: l.name,
+        color: /^[0-9a-f]{6}$/i.test(l.color) ? l.color.toLowerCase() : '888888',
+        description: String(l.description || '').slice(0, 200),
+      }));
+    this.labelCache.set(repo, { at: Date.now(), labels });
+    return labels;
+  }
+
+  // creates the issue and resolves { number, url, repo, title }. throws GitHubError with a
+  // message that is safe to show in the widget.
+  async createIssue({ repo, labels, title, body }) {
+    if (!this.configured) throw new GitHubError(0, 'no github token configured');
+    // re-validate against the server-side lists; the client's pickers are not a control
+    const allowed = await this.repos(false);
+    if (!validRepo(repo) || !allowed.some((r) => r.repo === repo)) throw new GitHubError(0, 'repo is not in the allowed list');
+    const chosen = [...new Set(Array.isArray(labels) ? labels : [])];
+    if (chosen.length > MAX_LABELS || chosen.some((l) => typeof l !== 'string' || !l || l.length > 50)) throw new GitHubError(0, 'bad labels');
+    if (chosen.length) {
+      // only labels the repo defines: a made-up one would be created on the fly by github
+      const known = new Set((await this.labels(repo, false)).map((l) => l.name));
+      const unknown = chosen.find((l) => !known.has(l));
+      if (unknown) throw new GitHubError(0, `label "${unknown}" does not exist in ${repo}`);
+    }
 
     // titles are single line; github caps them at 256 chars
     const cleanTitle = truncate(cleanText(title).replace(/\s+/g, ' '), 250);
@@ -118,8 +159,8 @@ export class GitHub {
         title: cleanTitle,
         // provenance footer, like the discord integration, so triage can tell where it came from
         body: `${text}${text ? '\n\n' : ''}---\n<sub>filed from desktop hud</sub>`,
-        // labels that do not exist yet are created by github on first use
-        labels: [...this.baseLabels, ...(type ? this.types[type] : [])],
+        // config-wide labels that do not exist yet are created by github on first use
+        labels: [...new Set([...this.baseLabels, ...chosen])],
       });
       this.recent.push(now);
       this.log(`github: filed ${repo}#${created.number}`);

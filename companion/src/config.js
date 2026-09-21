@@ -38,14 +38,13 @@ const DEFAULTS = {
     retainHours: 24,
   },
   github: {
-    // fine-grained pat with "issues: read and write" on just the repos you file into
-    // (or set HUD_GITHUB_TOKEN instead). empty = the issues tab shows setup help.
+    // fine-grained pat with "issues: read and write" on the repos you file into (or set
+    // HUD_GITHUB_TOKEN instead). empty = the issues tab shows setup help.
     token: '',
-    // "owner/repo" allowlist for the repo picker. empty = every non-archived repo you own.
+    // "owner/repo" allowlist for the repo picker. empty = every repo the token can reach.
     repos: [],
-    // issue type -> labels applied. set a type to null in config.json to remove it.
-    types: { Bug: ['bug'], Idea: ['enhancement'], Task: ['task'] },
-    labels: [], // labels added to every issue
+    // labels added to every issue. the picker itself offers each repo's own labels.
+    labels: [],
   },
 };
 
