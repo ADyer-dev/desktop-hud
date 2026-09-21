@@ -23,7 +23,7 @@ fills those gaps:
 |---|---|
 | Terminal | `node-pty` running `C:\Program Files\Git\bin\bash.exe --login -i`. Sessions live in the companion, so they survive wallpaper reloads/switches. |
 | Typing | When you click a terminal/todo/note, the wallpaper asks for *capture*. `HudHelper.exe` then swallows keys **only while the desktop is the foreground window** and relays them. Click any app (or anywhere else on the wallpaper) and your keyboard is normal again. Win-key combos, Alt+Tab, media/volume keys always pass through. |
-| Now playing | WE's built-in media integration (Windows media session – Spotify, browsers…). Buttons send media keys. |
+| Now playing | `HudHelper.exe` reads Windows media sessions directly (the volume-flyout player: Spotify, browsers…) – title, artist, album art, position – and controls that session (play/pause, skip, click-to-seek). Prefers whatever is playing, then Spotify. WE's media integration is only a fallback. |
 | Notifications | Read from Windows' own toast database (`%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`). Read-only. |
 | Calendar | Any ICS feed(s). |
 | Todos / notes | `companion/data/store.json` |
@@ -67,7 +67,9 @@ the theme off (the HUD falls back to a plain gradient).
 
 The scene's effects are rebuilt in WebGL (`wallpaper/js/scene.js`): gradient backdrop,
 portrait + earring layers, slow cloud-motion drift, mouse parallax, and chromatic aberration +
-brightness pulse driven by WE's audio spectrum. The Anurati day name / Quicksand date / Lemon
+brightness pulse driven by WE's audio spectrum. The glitch reacts to *beats* (bass spiking
+above its running average), not loudness, so sustained loud music stays clean; strength is
+the **Theme: glitch intensity** slider (default 25%, 0 turns it off). The Anurati day name / Quicksand date / Lemon
 Milk now-playing typography is the scene's own. Not recreated: iris movement.
 
 ### Calendar

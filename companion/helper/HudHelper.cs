@@ -7,21 +7,27 @@
 // wallpaper can route them into its terminal / text inputs.
 //
 // It also handles the things a sandboxed web page can't: clipboard access,
-// media keys, and foreground-window change notifications.
+// now-playing info + controls (Windows media sessions, e.g. Spotify), and
+// foreground-window change notifications.
 //
 // Protocol: newline-delimited commands on stdin, JSON lines on stdout.
-//   stdin : capture 1|0 | media playpause|next|prev | clipset <base64 utf8> | clipget
+//   stdin : capture 1|0 | media playpause|next|prev | seek <seconds> | clipset <base64 utf8> | clipget
 //   stdout: {"t":"key",...} | {"t":"fg","desktop":true} | {"t":"clip","text":"..."} | {"t":"ready"}
+//           {"t":"media",...} | {"t":"art","data":"data:image/...;base64,..."}
 //
-// Build: csc /target:winexe /out:HudHelper.exe HudHelper.cs  (see install.ps1)
+// Build: see install.ps1 (references System32\WinMetadata for the media APIs).
 
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using Windows.Foundation;
+using Windows.Media.Control;
+using Windows.Storage.Streams;
 
 static class HudHelper
 {
@@ -76,6 +82,10 @@ static class HudHelper
         reader.IsBackground = true;
         reader.Start();
 
+        var media = new Thread(MediaLoop);
+        media.IsBackground = true;
+        media.Start();
+
         using (var proc = Process.GetCurrentProcess())
         using (var mod = proc.MainModule)
             SetWindowsHookEx(WH_KEYBOARD_LL, hookProc, GetModuleHandle(mod.ModuleName), 0);
@@ -97,6 +107,7 @@ static class HudHelper
                 switch (cmd) {
                     case "capture": capture = arg == "1"; break;
                     case "media": Media(arg); break;
+                    case "seek": Seek(double.Parse(arg, CultureInfo.InvariantCulture)); break;
                     case "clipset": {
                         string text = Encoding.UTF8.GetString(Convert.FromBase64String(arg));
                         ui.BeginInvoke((MethodInvoker)delegate { try { Clipboard.SetText(text); } catch { } });
@@ -117,7 +128,135 @@ static class HudHelper
         Environment.Exit(0); // companion went away
     }
 
+    // ------------------------------------------------------------ now playing
+    // Windows media sessions (the volume-flyout player): works for Spotify,
+    // browsers, etc. without Wallpaper Engine's media integration.
+    static GlobalSystemMediaTransportControlsSessionManager smtc;
+    static readonly object smtcLock = new object();
+    static string lastKey = "", lastArtKey = null;
+    static DateTime lastEmit = DateTime.MinValue;
+
+    // Polls instead of AsTask(): AsTask needs the SDK-only unified Windows.winmd.
+    static T Wait<T>(IAsyncOperation<T> op)
+    {
+        for (int i = 0; op.Status == AsyncStatus.Started && i < 600; i++) Thread.Sleep(5);
+        return op.Status == AsyncStatus.Completed ? op.GetResults() : default(T);
+    }
+
+    static bool IsPlaying(GlobalSystemMediaTransportControlsSession s)
+    {
+        var pb = s.GetPlaybackInfo();
+        return pb != null && pb.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+    }
+
+    // Prefer whatever is playing (current session first), then Spotify, then the current session.
+    static GlobalSystemMediaTransportControlsSession PickSession()
+    {
+        if (smtc == null) smtc = Wait(GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
+        if (smtc == null) return null;
+        var current = smtc.GetCurrentSession();
+        if (current != null && IsPlaying(current)) return current;
+        GlobalSystemMediaTransportControlsSession spotify = null;
+        foreach (var s in smtc.GetSessions()) {
+            if (IsPlaying(s)) return s;
+            if (spotify == null && s.SourceAppUserModelId.IndexOf("spotify", StringComparison.OrdinalIgnoreCase) >= 0) spotify = s;
+        }
+        return spotify ?? current;
+    }
+
+    static void MediaLoop()
+    {
+        while (true) {
+            try { lock (smtcLock) PollMedia(); }
+            catch { smtc = null; } // session manager can go stale; recreate next tick
+            Thread.Sleep(1000);
+        }
+    }
+
+    static string Num(double d) { return d.ToString("0.###", CultureInfo.InvariantCulture); }
+
+    static void PollMedia()
+    {
+        var s = PickSession();
+        if (s == null) {
+            if (lastKey != "none") { lastKey = "none"; lastArtKey = null; Emit("{\"t\":\"media\",\"active\":false}"); }
+            return;
+        }
+        var p = Wait(s.TryGetMediaPropertiesAsync());
+        var pb = s.GetPlaybackInfo();
+        var tl = s.GetTimelineProperties();
+        string title = p != null ? p.Title ?? "" : "", artist = p != null ? p.Artist ?? "" : "", album = p != null ? p.AlbumTitle ?? "" : "";
+        string status = pb != null ? pb.PlaybackStatus.ToString() : "Unknown";
+        double dur = (tl.EndTime - tl.StartTime).TotalSeconds;
+        double pos = (tl.Position - tl.StartTime).TotalSeconds;
+        // Players only update the timeline occasionally; extrapolate from its timestamp.
+        if (status == "Playing" && tl.LastUpdatedTime.Year > 2000) pos += (DateTimeOffset.Now - tl.LastUpdatedTime).TotalSeconds;
+        if (dur > 0) pos = Math.Max(0, Math.Min(pos, dur));
+
+        string key = s.SourceAppUserModelId + "|" + title + "|" + artist + "|" + status + "|" + Math.Round(dur);
+        if (key != lastKey || (DateTime.Now - lastEmit).TotalSeconds >= 3) {
+            lastKey = key;
+            lastEmit = DateTime.Now;
+            Emit("{\"t\":\"media\",\"active\":true,\"app\":" + Json(s.SourceAppUserModelId) +
+                 ",\"title\":" + Json(title) + ",\"artist\":" + Json(artist) + ",\"album\":" + Json(album) +
+                 ",\"status\":" + Json(status) + ",\"position\":" + Num(pos) + ",\"duration\":" + Num(dur) + "}");
+        }
+        string artKey = title + "|" + artist + "|" + album;
+        if (artKey != lastArtKey && p != null) { lastArtKey = artKey; EmitArt(p.Thumbnail); }
+    }
+
+    static void EmitArt(IRandomAccessStreamReference thumb)
+    {
+        string data = "";
+        try {
+            if (thumb != null) {
+                var stream = Wait(thumb.OpenReadAsync());
+                if (stream != null && stream.Size > 0 && stream.Size < 8 * 1024 * 1024) {
+                    uint size = (uint)stream.Size;
+                    var reader = new DataReader(stream.GetInputStreamAt(0));
+                    Wait((IAsyncOperation<uint>)reader.LoadAsync(size));
+                    var bytes = new byte[size];
+                    reader.ReadBytes(bytes);
+                    string mime = string.IsNullOrEmpty(stream.ContentType) ? "image/jpeg" : stream.ContentType;
+                    data = "data:" + mime + ";base64," + Convert.ToBase64String(bytes);
+                }
+            }
+        } catch { data = ""; }
+        Emit("{\"t\":\"art\",\"data\":" + Json(data) + "}");
+    }
+
     static void Media(string action)
+    {
+        lock (smtcLock) {
+            GlobalSystemMediaTransportControlsSession s = null;
+            try { s = PickSession(); } catch { smtc = null; }
+            bool ok = false;
+            if (s != null) {
+                try {
+                    switch (action) {
+                        case "playpause": ok = Wait(s.TryTogglePlayPauseAsync()); break;
+                        case "next": ok = Wait(s.TrySkipNextAsync()); break;
+                        case "prev": ok = Wait(s.TrySkipPreviousAsync()); break;
+                    }
+                } catch { ok = false; }
+            }
+            if (!ok) MediaKey(action);
+            lastKey = ""; // push fresh state on the next poll
+        }
+    }
+
+    static void Seek(double seconds)
+    {
+        lock (smtcLock) {
+            try {
+                var s = PickSession();
+                if (s != null) Wait(s.TryChangePlaybackPositionAsync((long)(seconds * 10000000)));
+            } catch { }
+            lastKey = "";
+        }
+    }
+
+    static void MediaKey(string action)
     {
         byte vk;
         switch (action) {

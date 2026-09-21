@@ -15,6 +15,8 @@ export class Helper extends EventEmitter {
     this.capture = false;
     this.desktopForeground = false;
     this.pendingClip = [];
+    this.nowPlaying = { active: false };
+    this.art = '';
     this.stopped = false;
   }
 
@@ -55,6 +57,12 @@ export class Helper extends EventEmitter {
         this.desktopForeground = msg.desktop;
         this.emit('foreground', msg.desktop);
       }
+    } else if (msg.t === 'media') {
+      this.nowPlaying = { ...msg, at: Date.now() };
+      this.emit('media', this.nowPlaying);
+    } else if (msg.t === 'art') {
+      this.art = msg.data;
+      this.emit('art', msg.data);
     } else if (msg.t === 'clip') this.pendingClip.shift()?.(msg.text);
     else if (msg.t === 'error') this.log(`helper error: ${msg.message}`);
   }
@@ -69,6 +77,11 @@ export class Helper extends EventEmitter {
 
   media(action) {
     if (['playpause', 'next', 'prev'].includes(action)) this.#send(`media ${action}`);
+  }
+
+  seek(seconds) {
+    const s = Number(seconds);
+    if (Number.isFinite(s) && s >= 0) this.#send(`seek ${s.toFixed(3)}`);
   }
 
   setClipboard(text) { this.#send(`clipset ${Buffer.from(String(text), 'utf8').toString('base64')}`); }

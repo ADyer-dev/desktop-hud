@@ -6,7 +6,7 @@
  * Also owns the audio feed (HUD.audio) for anything else that wants to react.
  * Falls back to plain stacked <img> layers if WebGL / textures are unavailable.
  */
-HUD.audio = { bass: 0, treble: 0, level: 0, bands: new Float32Array(64) };
+HUD.audio = { bass: 0, bassAvg: 0, beat: 0, treble: 0, level: 0, bands: new Float32Array(64) };
 
 HUD.scene = (function () {
   const THEME = 'themes/darkgirl/';
@@ -37,7 +37,7 @@ HUD.scene = (function () {
       vec2 u = (v - 0.5) * uScale + 0.5 + uParallax;
       // cloud motion: slow, low-frequency UV drift
       float t = uTime * 0.35;
-      u += uMotion * 0.0022 * vec2(sin(u.y * 7.0 + t) + 0.5 * sin(u.y * 13.0 - t * 1.3),
+      u += uMotion * 0.0011 * vec2(sin(u.y * 7.0 + t) + 0.5 * sin(u.y * 13.0 - t * 1.3),
                                     cos(u.x * 5.0 + t * 0.8) + 0.5 * cos(u.x * 11.0 + t * 1.1));
       // chromatic aberration (scene offsets R +.0075, G -.0075, B -.015), scaled by audio
       vec2 d = vec2(uCA, 0.0);
@@ -53,7 +53,7 @@ HUD.scene = (function () {
   const uni = {};
   let mode = 'none';
   const mouse = { x: 0, y: 0, sx: 0, sy: 0 };
-  const opts = { colored: false, earring: true, motion: 1, audio: true, brightness: 1 };
+  const opts = { colored: false, earring: true, motion: 1, audio: true, brightness: 1, glitch: 0.25 };
   let lastFrame = 0;
 
   const load = (src) => new Promise((resolve, reject) => {
@@ -138,9 +138,11 @@ HUD.scene = (function () {
     gl.uniform1f(uni.uTime, (now / 1000) % 3600);
     gl.uniform1f(uni.uMotion, opts.motion);
     gl.uniform1f(uni.uEarringOn, opts.earring ? 1 : 0);
-    gl.uniform1f(uni.uCA, opts.audio ? 0.05 + Math.pow(a.bass, 0.4) * 1.1 : 0.05);
-    gl.uniform1f(uni.uPulse, opts.audio ? a.treble * 0.12 : 0);
-    gl.uniform1f(uni.uGrain, 0.035);
+    // Glitch only flickers on beats (not loudness), scaled by the user's intensity.
+    // At 25% a peak kick shifts channels ~1.5-3px on 1440p; 100% is the dramatic look.
+    gl.uniform1f(uni.uCA, opts.audio ? Math.pow(a.beat, 1.5) * 0.32 * opts.glitch : 0);
+    gl.uniform1f(uni.uPulse, opts.audio ? a.treble * 0.05 * Math.min(1, opts.glitch * 2) : 0);
+    gl.uniform1f(uni.uGrain, 0.018);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, opts.colored ? textures.colored : textures.bw);
     gl.activeTexture(gl.TEXTURE1);
@@ -186,6 +188,11 @@ HUD.scene = (function () {
       a.bass = ease(a.bass, Math.min(1, (bass / 6) * 1.4));
       a.treble = ease(a.treble, Math.min(1, (treble / 20) * 2.5));
       a.level = ease(a.level, Math.min(1, (sum / 64) * 2));
+      // Beat = bass spiking above its own recent average. Loud, sustained music keeps a
+      // high average, so only real kicks register; decays quickly between hits.
+      a.bassAvg += (a.bass - a.bassAvg) * 0.04;
+      const spike = Math.max(0, Math.min(1, (a.bass - a.bassAvg - 0.08) * 3));
+      a.beat = Math.max(spike, a.beat * 0.75);
     });
   }
 
@@ -202,6 +209,7 @@ HUD.scene = (function () {
       opts.motion = p.theme_motion === false ? 0 : 1;
       opts.audio = p.theme_audio !== false;
       opts.brightness = Number(p.theme_brightness ?? 100) / 100;
+      opts.glitch = Number(p.theme_glitch ?? 25) / 100;
       if (mode !== 'none') applyOpts();
     });
     let images;

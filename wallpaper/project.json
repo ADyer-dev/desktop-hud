@@ -14,6 +14,7 @@
       "theme_earring": { "order": 2, "text": "Theme: earring", "type": "bool", "value": true, "condition": "use_theme.value == true" },
       "theme_motion": { "order": 3, "text": "Theme: motion", "type": "bool", "value": true, "condition": "use_theme.value == true" },
       "theme_audio": { "order": 4, "text": "Theme: sound responsive", "type": "bool", "value": true, "condition": "use_theme.value == true" },
+      "theme_glitch": { "order": 5, "text": "Theme: glitch intensity (%)", "type": "slider", "min": 0, "max": 100, "value": 25, "condition": "use_theme.value == true" },
       "theme_brightness": { "order": 5, "text": "Theme: background brightness", "type": "slider", "min": 40, "max": 120, "value": 100, "condition": "use_theme.value == true" },
       "background_image": { "order": 6, "text": "Background image", "type": "file", "fileType": "image", "value": "", "condition": "use_theme.value == false" },
       "background_video": { "order": 7, "text": "Background video (overrides image)", "type": "file", "fileType": "video", "value": "", "condition": "use_theme.value == false" },

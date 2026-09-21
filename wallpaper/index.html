@@ -75,21 +75,31 @@
       </div>
     </section>
 
-    <!-- Now playing: frameless, sits under the portrait's chin by default -->
-    <section class="win frameless" data-win="media" id="w-media" data-minw="260" data-minh="90">
-      <img class="media-art" id="media-art" alt="">
-      <div class="media-text">
-        <div class="media-title" id="media-title"></div>
-        <div class="media-artist" id="media-artist"></div>
-      </div>
-      <canvas class="media-viz" id="media-viz"></canvas>
-      <div class="media-progress"><div class="media-progress-fill" id="media-fill"></div></div>
-      <div class="media-controls">
-        <span class="media-time" id="media-pos"></span>
-        <button class="bar-btn icon" data-media="prev" title="Previous">&#x23EE;&#xFE0E;</button>
-        <button class="bar-btn icon big" data-media="playpause" id="media-pp" title="Play / pause">&#x25B6;&#xFE0E;</button>
-        <button class="bar-btn icon" data-media="next" title="Next">&#x23ED;&#xFE0E;</button>
-        <span class="media-time" id="media-dur"></span>
+    <section class="win" data-win="media" id="w-media" data-minw="300" data-minh="170">
+      <div class="media-bg" id="media-bg"></div>
+      <header class="win-bar">
+        <span class="win-title">Now playing</span>
+        <span class="media-app" id="media-app"></span>
+      </header>
+      <div class="win-body media-body">
+        <div class="media-row">
+          <img class="media-art" id="media-art" alt="">
+          <div class="media-meta">
+            <div class="media-title" id="media-title"></div>
+            <div class="media-artist" id="media-artist"></div>
+            <canvas class="media-viz" id="media-viz"></canvas>
+          </div>
+        </div>
+        <div class="media-progress no-drag" id="media-progress" title="Click to seek"><div class="media-progress-fill" id="media-fill"></div></div>
+        <div class="media-controls">
+          <span class="media-time" id="media-pos"></span>
+          <span class="spacer"></span>
+          <button class="bar-btn icon" data-media="prev" title="Previous">&#x23EE;&#xFE0E;</button>
+          <button class="bar-btn icon big" data-media="playpause" id="media-pp" title="Play / pause">&#x25B6;&#xFE0E;</button>
+          <button class="bar-btn icon" data-media="next" title="Next">&#x23ED;&#xFE0E;</button>
+          <span class="spacer"></span>
+          <span class="media-time" id="media-dur"></span>
+        </div>
       </div>
     </section>
   </main>

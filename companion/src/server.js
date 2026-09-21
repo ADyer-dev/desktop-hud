@@ -78,6 +78,8 @@ function snapshot() {
     notes: store.data.notes,
     notifClearedAt: store.data.notifClearedAt,
     layout: store.data.layout,
+    nowPlaying: helper.nowPlaying,
+    art: helper.art,
     notifs: notifs.items,
     events: calendar.events,
     calendarConfigured: cfg.calendar.icsUrls.length > 0,
@@ -123,6 +125,7 @@ wss.on('connection', (ws) => {
       case 'term.kill': terms.kill(m.id); break;
       case 'capture': ws.hud.capture = !!m.on; updateCapture(); break;
       case 'media': helper.media(m.action); break;
+      case 'media.seek': helper.seek(m.position); break;
       case 'clipboard.set': helper.setClipboard(m.text); break;
       case 'clipboard.get': send(ws, { t: 'clipboard', reqId: m.reqId, text: await helper.getClipboard() }); break;
       case 'store.set':
@@ -146,6 +149,8 @@ terms.on('exit', (id) => broadcast({ t: 'term.exit', id }));
 terms.on('changed', () => broadcast({ t: 'terms', terms: terms.summary() }));
 helper.on('key', (k) => { for (const c of clients) if (c.hud.capture) send(c, { t: 'key', ...k }); });
 helper.on('foreground', (desktop) => broadcast({ t: 'foreground', desktop }));
+helper.on('media', (np) => broadcast({ t: 'nowplaying', ...np }));
+helper.on('art', (data) => broadcast({ t: 'art', data }));
 notifs.on('changed', (items) => broadcast({ t: 'notifs', items }));
 calendar.on('changed', (events) => broadcast({ t: 'events', events }));
 
