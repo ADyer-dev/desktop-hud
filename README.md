@@ -66,7 +66,7 @@ into `wallpaper/themes/darkgirl/`. That folder is gitignored and the wallpaper p
 the theme off (the HUD falls back to a plain gradient).
 
 The scene's effects are rebuilt in WebGL (`wallpaper/js/scene.js`): gradient backdrop,
-portrait + earring layers, slow cloud-motion drift, mouse parallax, and chromatic aberration +
+portrait + earring layers, slow cloud-motion drift, and chromatic aberration +
 brightness pulse driven by WE's audio spectrum. The glitch reacts to *beats* (bass spiking
 above its running average), not loudness, so sustained loud music stays clean; strength is
 the **Theme: glitch intensity** slider (default 25%, 0 turns it off). The Anurati day name / Quicksand date / Lemon
@@ -94,14 +94,29 @@ as an overlay (song, artist, visualizer, click-to-seek line; controls on hover);
 in the companion as screen fractions. Hover the bottom-centre edge of the screen for the dock:
 **Lock layout** (prevents accidental drags) and **Reset layout**.
 
-**Terminals.** Each terminal is a tab: `+ New`, double-click empty tab-bar space, or
-Ctrl+Shift+T. Middle-click or ✕ closes; a dot marks background tabs with new output. The ◫
-button splits all terminals into a grid instead. Click a terminal, then type. Shortcuts
-(Windows Terminal-like):
+**Terminals.** Each terminal is a tab, Git Bash (`❯_`) or Windows PowerShell (`PS`):
+`+ Bash` / `+ PS`, double-click empty tab-bar space (Bash), Ctrl+Shift+T / Ctrl+Shift+P.
+New tabs open in `terminal.cwd` – by default the folder that contains `desktop-hud`
+(`install.ps1 -TerminalDir <dir>` to change). Middle-click or ✕ closes; a dot marks background
+tabs with new output. The ◫ button splits all terminals into a grid instead.
+
+**Pop out / dock.** ⧉ on a tab (or Ctrl+Shift+O) opens that *same live session* in its own
+Windows Terminal window – nothing restarts; the tab stays, dimmed with ↗. To bring it back,
+drag the window onto the terminal widget (a dashed "drop to dock" outline appears while you
+drag), click its tab, or just close the window (`exit` ends the shell for real). This works
+because shells live in the companion and windows are thin clients (`companion/src/attach.js`),
+so the **HUD Bash** / **HUD PowerShell** Start-menu shortcuts and Windows Terminal profiles
+open windows that can be docked too. A shell window started some other way can't have its
+running process moved into another program (Windows doesn't allow it), so dropping one on the
+widget opens a matching tab in the same folder and leaves the original window alone.
+
+Click a terminal, then type. Shortcuts (Windows Terminal-like):
 
 | Keys | Action |
 |---|---|
-| Ctrl+Shift+T / Ctrl+Shift+W | new / close terminal |
+| Ctrl+Shift+T / Ctrl+Shift+P | new Bash / PowerShell tab |
+| Ctrl+Shift+O | pop the current tab out into a window |
+| Ctrl+Shift+W | close terminal |
 | Ctrl+Tab / Ctrl+Shift+Tab | next / previous |
 | Ctrl+Alt+1…9 | jump to tab N |
 | Ctrl+Shift+G or ◫ button | toggle tabs ↔ split grid |
@@ -116,7 +131,8 @@ Closing the last terminal spawns a fresh one.
 
 ```json
 {
-  "terminal": { "shell": "C:\\Program Files\\Git\\bin\\bash.exe", "args": ["--login","-i"], "cwd": "C:\\Users\\you" },
+  "terminal": { "cwd": "C:\\Users\\you\\code", "default": "bash",
+                "profiles": { "powershell": { "shell": "pwsh.exe" } } },
   "notifications": { "ignoreApps": ["Windows Security"], "max": 30 }
 }
 ```

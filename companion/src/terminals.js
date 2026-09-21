@@ -1,8 +1,11 @@
 import pty from '@lydell/node-pty';
+import fs from 'node:fs';
 import { EventEmitter } from 'node:events';
 
 // Terminals live in the companion, not the wallpaper, so they survive
 // wallpaper reloads, monitor sleep, and switching wallpapers back and forth.
+// A session can also be "popped out" into its own window (an attach client,
+// see attach.js); the PTY itself never moves, so nothing restarts.
 export class Terminals extends EventEmitter {
   constructor(cfg) {
     super();
@@ -11,15 +14,18 @@ export class Terminals extends EventEmitter {
     this.nextId = 1;
   }
 
-  create({ cols = 100, rows = 30 } = {}) {
+  create({ cols = 100, rows = 30, profile, cwd } = {}) {
+    const key = this.cfg.profiles[profile] ? profile : this.cfg.default;
+    const p = this.cfg.profiles[key];
+    const dir = cwd && fs.existsSync(cwd) ? cwd : this.cfg.cwd;
     const id = String(this.nextId++);
-    const proc = pty.spawn(this.cfg.shell, this.cfg.args, {
+    const proc = pty.spawn(p.shell, p.args || [], {
       name: 'xterm-256color',
       cols, rows,
-      cwd: this.cfg.cwd,
-      env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', CHERE_INVOKING: '1' },
+      cwd: dir,
+      env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', ...(p.env || {}) },
     });
-    const term = { id, proc, buffer: '', title: 'bash' };
+    const term = { id, proc, profile: key, buffer: '', title: p.name, popped: false };
     proc.onData((data) => {
       term.buffer += data;
       if (term.buffer.length > this.cfg.scrollback) {
@@ -50,10 +56,15 @@ export class Terminals extends EventEmitter {
     if (t && title && t.title !== title) { t.title = title.slice(0, 60); this.emit('changed'); }
   }
 
+  setPopped(id, popped) {
+    const t = this.list.get(id);
+    if (t && t.popped !== popped) { t.popped = popped; this.emit('changed'); }
+  }
+
   kill(id) { this.list.get(id)?.proc.kill(); }
 
   summary() {
-    return [...this.list.values()].map((t) => ({ id: t.id, title: t.title }));
+    return [...this.list.values()].map((t) => ({ id: t.id, title: t.title, profile: t.profile, popped: t.popped }));
   }
 
   killAll() { for (const t of this.list.values()) t.proc.kill(); }
