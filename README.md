@@ -150,6 +150,10 @@ elsewhere releases the keyboard. Todo box: Enter adds. Notes: Enter = newline, C
 note. Long text wraps and the box grows with it (then scrolls, keeping the caret in view).
 Closing the last terminal spawns a fresh one.
 
+**Calendar.** The wheel scrolls the agenda anywhere over the widget. From the keyboard
+(Ctrl+` to the widget): ↑↓ and PgUp/PgDn scroll, ← → change the month, Home jumps to today,
+End to the bottom of the agenda, Esc releases the keyboard.
+
 **Notifications.** Click a notification (or Ctrl+` to the widget, ↑↓, Enter) to open it. Toasts
 that carry a protocol deep link (Slack, Signal, Windows Security, …) open exactly what the real
 toast would – the conversation itself; the rest bring their app up. System toasts with nothing
@@ -169,12 +173,16 @@ intact; `-Restart` forces a restart.
 ### GitHub issues
 
 The **Issues** tab files an issue into one of your repos: type to filter the repo list
-(↑↓, Enter), Ctrl+L cycles the type, Enter in the title moves to the description,
-**Ctrl+Enter** files it, Ctrl+R reloads the repo list. The draft is saved as you type and a
-failed request never clears it; filed issues are listed underneath (click to open).
+(↑↓, Enter), then the labels field offers that repo's own labels the same way (↑↓, Enter
+toggles, Backspace removes the last one; Ctrl+L jumps there), Enter in the title moves to
+the description, **Ctrl+Enter** files it, Ctrl+R reloads the repo and label lists. The draft
+is saved as you type and a failed request never clears it; filed issues are listed
+underneath (click to open).
 
-Create a **fine-grained token** (GitHub → Settings → Developer settings): *Only select
-repositories*, permission **Issues: Read and write**, nothing else. Put it in
+Create a **fine-grained token** (GitHub → Settings → Developer settings): repository access
+*All repositories* (or *Only select repositories* for the ones you file into), permission
+**Issues: Read and write**, nothing else. A token with no repository access authenticates
+fine but lists no repos, which the tab reports. Put it in
 `companion/config.json` (git-ignored) or the `HUD_GITHUB_TOKEN` environment variable, then
 restart the companion:
 
@@ -183,18 +191,18 @@ restart the companion:
   "github": {
     "token": "github_pat_…",
     "repos": ["you/repo-one", "you/repo-two"],
-    "types": { "Bug": ["bug"], "Idea": ["enhancement"], "Task": ["task"], "Chore": ["chore"] },
     "labels": []
   }
 }
 ```
 
 `repos` is the allowlist behind the picker – leave it empty to list every non-archived repo
-you own (a fine-grained token can still only file into the repos it was granted). `types`
-maps each chip to the labels it applies (set one to `null` to remove it); `labels` are added
-to every issue. Same model as `discord-feedback-to-issues`: the token never reaches the
-wallpaper, which only sends `{ repo, type, title, body }`; the companion re-validates the repo
-and type, cleans the text, refuses double submits and caps filing at 10/minute.
+the token can reach (owned, collaborator or org member; a fine-grained token can still only
+file into the repos it was granted). `labels` are added to every issue on top of the ones
+picked per issue. Same model as `discord-feedback-to-issues`: the token never reaches the
+wallpaper, which only sends `{ repo, labels, title, body }`; the companion re-validates the
+repo, checks every label against the repo's own list, cleans the text, refuses double
+submits and caps filing at 10/minute.
 
 ## Other config (`companion/config.json`)
 

@@ -198,8 +198,12 @@ wss.on('connection', (ws) => {
       case 'notif.open': send(ws, { t: 'notif.opened', reqId: m.reqId, ok: await notifs.open(m.id) }); break;
       // github: every reply carries reqId; failures go back as text for the widget to show
       case 'gh.repos':
-        try { send(ws, { t: 'gh.repos', reqId: m.reqId, repos: await github.repos(!!m.refresh), types: Object.keys(github.types) }); }
+        try { send(ws, { t: 'gh.repos', reqId: m.reqId, repos: await github.repos(!!m.refresh) }); }
         catch (e) { log(`github: ${e.message}`); send(ws, { t: 'gh.repos', reqId: m.reqId, error: e.message, status: e.status || 0 }); }
+        break;
+      case 'gh.labels':
+        try { send(ws, { t: 'gh.labels', reqId: m.reqId, labels: await github.labels(m.repo, !!m.refresh) }); }
+        catch (e) { log(`github: ${e.message}`); send(ws, { t: 'gh.labels', reqId: m.reqId, error: e.message, status: e.status || 0 }); }
         break;
       case 'gh.create':
         try { send(ws, { t: 'gh.created', reqId: m.reqId, issue: await github.createIssue(m) }); }
@@ -224,7 +228,8 @@ terms.on('changed', () => broadcast({ t: 'terms', terms: terms.summary() }));
 // hot keys (the focus chord, relayed while nothing is captured) go to every wallpaper client
 helper.on('key', (k) => { for (const c of clients) if (c.hud.capture || (k.hot && c.hud.role === 'widget')) send(c, { t: 'key', ...k }); });
 helper.on('foreground', (desktop) => broadcast({ t: 'foreground', desktop }));
-helper.on('media', (np) => broadcast({ t: 'nowplaying', ...np }));
+// label last: nothing in the payload may override the message type the wallpaper dispatches on
+helper.on('media', (np) => broadcast({ ...np, t: 'nowplaying' }));
 helper.on('art', (data) => broadcast({ t: 'art', data }));
 helper.on('move', (w) => {
   if (!isShellWindow(w)) return;

@@ -58,7 +58,10 @@ export class Helper extends EventEmitter {
         this.emit('foreground', msg.desktop);
       }
     } else if (msg.t === 'media') {
-      this.nowPlaying = { ...msg, at: Date.now() };
+      // drop the helper's own message type: this object is re-labelled when it is broadcast
+      // (as 'nowplaying') and embedded in the state snapshot, and a leftover t would win
+      const { t, ...np } = msg;
+      this.nowPlaying = { ...np, at: Date.now() };
       this.emit('media', this.nowPlaying);
     } else if (msg.t === 'art') {
       this.art = msg.data;

@@ -54,7 +54,13 @@ HUD.calendar = (function () {
 
   function renderAgenda() {
     const box = $('#cal-agenda');
+    const st = box.scrollTop; // re-rendered every minute: keep the reader's place
     box.textContent = '';
+    renderAgendaItems(box);
+    box.scrollTop = st;
+  }
+
+  function renderAgendaItems(box) {
     const now = Date.now();
     if (!configured) {
       box.append(h('div', { class: 'empty' }, 'Add your calendar\'s ICS link to companion/config.json → calendar.icsUrls to see events here.'));
@@ -82,12 +88,41 @@ HUD.calendar = (function () {
   }
 
   function render() { renderGrid(); renderAgenda(); }
+  function goToday() { view = new Date(); view.setDate(1); selected = null; render(); $('#cal-agenda').scrollTop = 0; }
+  function shiftMonth(dir) { view.setMonth(view.getMonth() + dir); render(); }
 
   function start() {
     $('#w-calendar').addEventListener('click', (e) => {
       const dir = e.target.closest('[data-cal]')?.dataset.cal;
-      if (dir === 'today') { view = new Date(); view.setDate(1); selected = null; render(); }
-      else if (dir) { view.setMonth(view.getMonth() + (dir === 'next' ? 1 : -1)); render(); }
+      if (dir === 'today') goToday();
+      else if (dir) shiftMonth(dir === 'next' ? 1 : -1);
+    });
+    // keyboard: ctrl+` reaches the widget; ↑↓ and pgup/pgdn scroll the agenda, ←→ change the
+    // month, home jumps to today, end to the bottom of the agenda, esc releases the keyboard
+    const agenda = $('#cal-agenda');
+    const KEYS = [27, 33, 34, 35, 36, 37, 38, 39, 40];
+    function onKey(k) {
+      if (!KEYS.includes(k.vk) || k.ctrl || k.alt) return false;
+      const line = parseFloat(getComputedStyle(agenda).fontSize) * 1.8 || 24; // about one agenda row
+      switch (k.vk) {
+        case 27: HUD.input.blur(); break;
+        case 38: agenda.scrollTop -= line; break;
+        case 40: agenda.scrollTop += line; break;
+        case 33: agenda.scrollTop -= agenda.clientHeight; break;
+        case 34: agenda.scrollTop += agenda.clientHeight; break;
+        case 37: shiftMonth(-1); break;
+        case 39: shiftMonth(1); break;
+        case 36: goToday(); break;
+        case 35: agenda.scrollTop = agenda.scrollHeight; break;
+      }
+      return true;
+    }
+    HUD.input.register({ el: $('#w-calendar'), onKey });
+    // native (browser) path for the same keys
+    $('#w-calendar').tabIndex = -1;
+    $('#w-calendar').addEventListener('mousedown', () => $('#w-calendar').focus({ preventScroll: true }));
+    $('#w-calendar').addEventListener('keydown', (e) => {
+      if (onKey({ vk: e.keyCode, ctrl: e.ctrlKey, alt: e.altKey })) e.preventDefault();
     });
     HUD.on('state', (m) => { events = m.events; configured = m.calendarConfigured; render(); });
     HUD.on('events', (m) => { events = m.events; render(); });

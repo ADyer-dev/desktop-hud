@@ -48,7 +48,7 @@
       </header>
       <div class="win-body cal-body">
         <div class="cal-grid" id="cal-grid"></div>
-        <div class="cal-agenda" id="cal-agenda"></div>
+        <div class="cal-agenda" id="cal-agenda" data-wheel></div>
       </div>
     </section>
 
@@ -80,13 +80,17 @@
         <div class="notes-grid" id="notes-grid"></div>
       </div>
       <div class="win-body tab-body hidden" data-body="issues">
-        <div class="gh-setup empty hidden" id="gh-setup">No GitHub token yet. Add <code>"github": { "token": "…" }</code> (fine-grained PAT, Issues: read and write) to <code>companion/config.json</code> and restart the companion.</div>
+        <div class="gh-setup empty hidden" id="gh-setup">No GitHub token yet. Add <code>"github": { "token": "…" }</code> (fine-grained PAT with access to your repos, Issues: read and write) to <code>companion/config.json</code> and restart the companion.</div>
         <div class="gh-form" id="gh-form">
           <div class="gh-repo">
             <input id="gh-repo" class="hud-input" placeholder="Repository — type to filter, ↑↓ Enter" spellcheck="false">
             <ul class="gh-repo-list hidden" id="gh-repo-list"></ul>
           </div>
-          <div class="gh-types" id="gh-types"></div>
+          <div class="gh-labels">
+            <span class="gh-chips" id="gh-chips"></span>
+            <input id="gh-label" class="hud-input" placeholder="Labels — type to filter, ↑↓ Enter toggles" spellcheck="false">
+            <ul class="gh-repo-list hidden" id="gh-label-list"></ul>
+          </div>
           <textarea id="gh-title" class="hud-input autogrow" rows="1" data-single placeholder="Issue title" spellcheck="false"></textarea>
           <textarea id="gh-body" class="hud-input gh-body" placeholder="Description (markdown)" spellcheck="false"></textarea>
           <div class="gh-status" id="gh-status"></div>

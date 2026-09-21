@@ -1,25 +1,27 @@
 /*
  * "Issues" tab of the todo widget: file a github issue into one of my repos.
  *
- * the companion owns the token and the repo/label allowlists (companion/src/github.js);
- * this side only sends { repo, type, title, body } and shows the result. the form is
- * keyboard-first: type to filter repos, tab between fields, ctrl+l cycles the type,
- * ctrl+enter files. the draft is saved in the companion store, so a wallpaper reload or
- * a failed request never loses a write-up.
+ * the companion owns the token (companion/src/github.js); this side only sends
+ * { repo, labels, title, body } and shows the result. repos are whatever the token can
+ * reach and labels are the chosen repo's own, both fetched through the companion and
+ * picked from filterable lists. the form is keyboard-first: type to filter, ↑↓ enter,
+ * tab between fields, ctrl+l jumps to the labels, ctrl+enter files. the draft is saved in
+ * the companion store, so a wallpaper reload or a failed request never loses a write-up.
  */
 HUD.issues = (function () {
   const { $, $$, h } = HUD;
   const MAX_RECENT = 6;
-  const MAX_SHOWN = 50; // repo rows rendered at once; typing narrows the rest
-  let repos = null;     // [{ repo, private }] once loaded
-  let types = [];
-  let state = { repo: '', type: '', title: '', body: '', recent: [] };
+  const MAX_SHOWN = 50;   // list rows rendered at once; typing narrows the rest
+  let repos = null;       // [{ repo, private }] once loaded
+  let labels = null;      // [{ name, color, description }] of labelsFor once loaded
+  let labelsFor = '';     // the repo the label list belongs to
+  let state = { repo: '', labels: [], title: '', body: '', recent: [] };
   let configured = true;
-  let loading = false, sending = false;
-  let hi = 0;           // highlighted row in the repo list
+  let loading = false, loadingLabels = false, sending = false;
+  let hi = 0, hiLabel = 0; // highlighted rows in the repo / label lists
   let saveTimer = null;
 
-  const els = () => ({ repo: $('#gh-repo'), list: $('#gh-repo-list'), title: $('#gh-title'), body: $('#gh-body') });
+  const els = () => ({ repo: $('#gh-repo'), list: $('#gh-repo-list'), label: $('#gh-label'), labelList: $('#gh-label-list'), title: $('#gh-title'), body: $('#gh-body') });
   const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => HUD.send({ t: 'store.set', key: 'github', value: state }), 400); };
 
   function status(text, kind) {
@@ -37,13 +39,13 @@ HUD.issues = (function () {
     loading = false;
     if (!r || r.error) { status(r ? r.error : 'No reply from the companion.', 'error'); return; }
     repos = r.repos;
-    types = r.types || [];
-    if (state.type && !types.includes(state.type)) state.type = '';
-    // a remembered repo that is no longer allowed would only fail on submit: drop it now
-    if (state.repo && !repos.some((x) => x.repo === state.repo)) { state.repo = ''; $('#gh-repo').value = ''; }
-    status('');
-    renderTypes();
+    // a remembered repo the token no longer sees would only fail on submit: drop it now
+    if (state.repo && !repos.some((x) => x.repo === state.repo)) { state.repo = ''; state.labels = []; $('#gh-repo').value = ''; saveSoon(); renderChips(); }
+    // an empty list is almost always a token without repository access, not an empty account
+    if (repos.length) status('');
+    else status('The token cannot see any repository: give it access to your repos (Issues: read & write).', 'error');
     renderList();
+    if (state.repo) loadLabels(refresh);
   }
 
   // rows matching the filter text; the text equal to the chosen repo counts as "no filter"
@@ -79,19 +81,83 @@ HUD.issues = (function () {
     state.repo = repo;
     $('#gh-repo').value = repo;
     saveSoon();
+    // chosen labels carry over; loadLabels drops the ones this repo does not define
+    loadLabels();
     HUD.todo.edit($('#gh-title')); // closes the list via onEdit and moves on
   }
 
-  // ---------------------------------------------------------------- type chips
-  function renderTypes() {
-    const box = $('#gh-types');
-    box.textContent = '';
-    for (const t of ['', ...types]) {
-      box.append(h('button', { type: 'button', class: 'gh-type' + (state.type === t ? ' active' : ''), title: 'Ctrl+L cycles', onclick: () => setType(t) }, t || 'No label'));
+  // ---------------------------------------------------------------- labels
+  // the chosen repo's own labels, fetched once per repo (ctrl+r refreshes). chosen names that
+  // the repo does not define (renamed, or kept from another repo) are dropped once it is known.
+  async function loadLabels(refresh) {
+    if (loadingLabels || !state.repo || !HUD.isConnected()) return;
+    if (labelsFor === state.repo && labels && !refresh) return;
+    const repo = state.repo;
+    loadingLabels = true;
+    const r = await HUD.request({ t: 'gh.labels', repo, refresh: !!refresh }, 15000);
+    loadingLabels = false;
+    if (repo !== state.repo) { loadLabels(refresh); return; } // another repo was picked meanwhile
+    labelsFor = repo;
+    if (!r || r.error) { labels = []; status(r ? r.error : 'No reply from the companion.', 'error'); }
+    else {
+      labels = r.labels;
+      const names = new Set(labels.map((l) => l.name));
+      const kept = state.labels.filter((n) => names.has(n));
+      if (kept.length !== state.labels.length) { state.labels = kept; saveSoon(); }
     }
+    renderChips();
+    renderLabelList();
   }
-  function setType(t) { state.type = t; saveSoon(); renderTypes(); }
-  function cycleType() { const all = ['', ...types]; setType(all[(all.indexOf(state.type) + 1) % all.length]); }
+
+  function labelMatches() {
+    const q = $('#gh-label').value.trim().toLowerCase();
+    const all = labels || [];
+    return (q ? all.filter((l) => l.name.toLowerCase().includes(q)) : all).slice(0, MAX_SHOWN);
+  }
+
+  function renderLabelList() {
+    const { labelList } = els();
+    const rows = labelMatches();
+    hiLabel = Math.max(0, Math.min(hiLabel, rows.length - 1));
+    labelList.textContent = '';
+    rows.forEach((l, i) => {
+      const on = state.labels.includes(l.name);
+      labelList.append(h('li', { class: 'gh-repo-row no-drag' + (i === hiLabel ? ' hi' : '') + (on ? ' on' : ''), title: l.description || '',
+        onmousedown: (e) => { e.preventDefault(); e.stopPropagation(); toggleLabel(l.name); } },
+        h('span', { class: 'gh-dot', style: `background:#${l.color}` }), h('span', { class: 'name' }, l.name), on ? h('span', { class: 'tag' }, '✓') : null));
+    });
+    if (!state.repo) labelList.append(h('li', { class: 'empty' }, 'Pick a repository first.'));
+    else if (!labels || labelsFor !== state.repo) labelList.append(h('li', { class: 'empty' }, 'Loading labels…'));
+    else if (!rows.length) labelList.append(h('li', { class: 'empty' }, labels.length ? 'No matching label.' : 'This repository has no labels.'));
+    const row = labelList.children[hiLabel];
+    if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
+  }
+
+  // chosen labels, shown as chips in front of the filter box; clicking one removes it
+  function renderChips() {
+    const box = $('#gh-chips');
+    box.textContent = '';
+    for (const name of state.labels) {
+      const l = labelsFor === state.repo ? (labels || []).find((x) => x.name === name) : null;
+      box.append(h('button', { type: 'button', class: 'gh-chip no-drag', title: 'Remove label',
+        onmousedown: (e) => { e.preventDefault(); e.stopPropagation(); toggleLabel(name); } },
+        h('span', { class: 'gh-dot', style: l ? `background:#${l.color}` : '' }), name));
+    }
+    $('#gh-label').placeholder = state.labels.length ? 'Add label…' : 'Labels — type to filter, ↑↓ Enter toggles';
+  }
+
+  function toggleLabel(name) {
+    state.labels = state.labels.includes(name) ? state.labels.filter((n) => n !== name) : [...state.labels, name];
+    saveSoon();
+    renderChips();
+    renderLabelList();
+  }
+
+  function openLabelList(open) {
+    $('#gh-label-list').classList.toggle('hidden', !open);
+    if (open) { renderLabelList(); loadLabels(); }
+    else $('#gh-label').value = ''; // the filter only means something while the list is open
+  }
 
   // ---------------------------------------------------------------- submit
   async function submit() {
@@ -102,7 +168,7 @@ HUD.issues = (function () {
     sending = true;
     $('#gh-submit').disabled = true;
     status(`Filing in ${state.repo}…`);
-    const r = await HUD.request({ t: 'gh.create', repo: state.repo, type: state.type, title: title.value, body: body.value }, 15000);
+    const r = await HUD.request({ t: 'gh.create', repo: state.repo, labels: state.labels, title: title.value, body: body.value }, 15000);
     sending = false;
     $('#gh-submit').disabled = false;
     // every failure path keeps the text in the form
@@ -110,10 +176,12 @@ HUD.issues = (function () {
     if (r.error) { status(r.status === 401 ? 'GitHub rejected the token (expired?).' : r.error, 'error'); return; }
     state.recent = [{ ...r.issue, at: Date.now() }, ...(state.recent || [])].slice(0, MAX_RECENT);
     state.title = state.body = '';
+    state.labels = []; // labels are per issue; the repo is kept for the next one
     title.value = body.value = '';
     title.dispatchEvent(new Event('input', { bubbles: true })); // shrink the auto-grown title
     saveSoon();
     status(`Filed ${r.issue.repo}#${r.issue.number}`, 'ok');
+    renderChips();
     renderRecent();
     HUD.todo.edit(title); // ready for the next one in the same repo
   }
@@ -132,20 +200,32 @@ HUD.issues = (function () {
   // the key was consumed; anything else falls through to normal text editing.
   function onKey(k, el) {
     if (k.ctrl && !k.alt && k.vk === 13) { submit(); return true; }       // ctrl+enter
-    if (k.ctrl && !k.alt && !k.shift && k.vk === 76) { cycleType(); return true; } // ctrl+l
+    if (k.ctrl && !k.alt && !k.shift && k.vk === 76) { HUD.todo.edit($('#gh-label')); return true; } // ctrl+l
     if (k.ctrl && !k.alt && !k.shift && k.vk === 82) { loadRepos(true); return true; } // ctrl+r
     if (el && el.id === 'gh-repo' && !k.ctrl && !k.alt) {
       const rows = matches();
       if (k.vk === 38 || k.vk === 40) { hi = (hi + (k.vk === 38 ? -1 : 1) + rows.length) % Math.max(1, rows.length); renderList(); return true; }
       if (k.vk === 13) { if (rows[hi]) pick(rows[hi].repo); return true; }
     }
+    if (el && el.id === 'gh-label' && !k.ctrl && !k.alt) {
+      const rows = labelMatches();
+      if (k.vk === 38 || k.vk === 40) { hiLabel = (hiLabel + (k.vk === 38 ? -1 : 1) + rows.length) % Math.max(1, rows.length); renderLabelList(); return true; }
+      // enter toggles the highlighted label and clears the filter; the list stays open for more
+      if (k.vk === 13) { if (rows[hiLabel]) { toggleLabel(rows[hiLabel].name); el.value = ''; renderLabelList(); } return true; }
+      // backspace on an empty filter removes the last chosen label
+      if (k.vk === 8 && !el.value && state.labels.length) { toggleLabel(state.labels[state.labels.length - 1]); return true; }
+    }
     // single-line title: enter moves on to the description instead of adding a newline
     if (el && el.id === 'gh-title' && k.vk === 13 && !k.ctrl) { HUD.todo.edit($('#gh-body')); return true; }
     return false;
   }
 
-  // the field todo.js is now editing (or null): drives the repo list's visibility
-  function onEdit(el) { openList(!!el && el.id === 'gh-repo'); if (el && el.id === 'gh-repo') el.select(); }
+  // the field todo.js is now editing (or null): drives the pickers' visibility
+  function onEdit(el) {
+    openList(!!el && el.id === 'gh-repo');
+    openLabelList(!!el && el.id === 'gh-label');
+    if (el && el.id === 'gh-repo') el.select();
+  }
 
   // repos load lazily, the first time the tab is actually looked at: no github call at startup
   function onShow() {
@@ -159,15 +239,18 @@ HUD.issues = (function () {
   const defaultField = () => (configured ? $(state.repo ? '#gh-title' : '#gh-repo') : null);
 
   function applyState(s, withDraft) {
-    state = { repo: '', type: '', title: '', body: '', recent: [], ...(s || {}) };
+    state = { repo: '', labels: [], title: '', body: '', recent: [], ...(s || {}) };
+    if (!Array.isArray(state.labels)) state.labels = [];
+    delete state.type; // pre-label-picker drafts carried a type chip
     if (withDraft) { const e = els(); e.repo.value = state.repo; e.title.value = state.title; e.body.value = state.body; }
-    renderTypes();
+    renderChips();
     renderRecent();
   }
 
   function start() {
-    const { repo, title, body } = els();
+    const { repo, label, title, body } = els();
     repo.addEventListener('input', () => { hi = 0; renderList(); });
+    label.addEventListener('input', () => { hiLabel = 0; renderLabelList(); });
     title.addEventListener('input', () => { state.title = title.value; saveSoon(); });
     body.addEventListener('input', () => { state.body = body.value; saveSoon(); });
     $('#gh-submit').addEventListener('click', submit);
@@ -181,7 +264,7 @@ HUD.issues = (function () {
     });
     // another wallpaper instance filed something: only the shared list is taken, never its draft
     HUD.on('store', (m) => { if (m.key === 'github' && m.value) { state.recent = m.value.recent || []; renderRecent(); } });
-    HUD.on('disconnected', () => { repos = null; });
+    HUD.on('disconnected', () => { repos = null; labels = null; labelsFor = ''; });
     applyState(null, true);
   }
 

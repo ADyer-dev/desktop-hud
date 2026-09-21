@@ -242,10 +242,14 @@ textarea.hud-input.autogrow { max-height: calc(132px * var(--scale)); line-heigh
 .gh-repo-row:hover { background: rgb(255 255 255 / .05); }
 .gh-repo-row.hi { background: rgb(var(--accent-rgb) / .14); }
 .gh-repo-list .empty { padding: .4em .6em; }
-.gh-types { display: flex; flex-wrap: wrap; gap: .35em; }
-.gh-type { font-size: .8em; color: var(--text-dim); padding: .3em .75em; border-radius: 999px; border: 1px solid var(--line); transition: background .15s, color .15s, border-color .15s; }
-.gh-type:hover { color: var(--text); background: rgb(255 255 255 / .06); }
-.gh-type.active { color: var(--text); border-color: rgb(var(--accent-rgb) / .5); background: rgb(var(--accent-rgb) / .12); }
+/* chosen labels sit as chips in front of the filter box; the list drops down like the repo list */
+.gh-labels { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: .35em; }
+.gh-labels .hud-input { flex: 1 1 9em; min-width: 9em; width: auto; }
+.gh-chips { display: contents; }
+.gh-chip { display: inline-flex; align-items: center; gap: .4em; font-size: .8em; color: var(--text); padding: .3em .7em; border-radius: 999px; border: 1px solid var(--line); background: rgb(255 255 255 / .06); transition: border-color .15s, color .15s; }
+.gh-chip:hover { border-color: var(--danger); color: var(--danger); }
+.gh-dot { width: .6em; height: .6em; border-radius: 50%; background: var(--text-faint); flex: none; }
+.gh-repo-row.on .name { color: var(--text); }
 /* the description takes the leftover height and scrolls inside (caret reveal keeps typing visible) */
 textarea.gh-body { flex: 1 0 calc(84px * var(--scale)); line-height: 1.4; }
 .gh-status { font-size: .86em; color: var(--text-dim); min-height: 1.3em; word-break: break-word; }

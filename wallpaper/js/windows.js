@@ -101,6 +101,28 @@ HUD.windows = (function () {
     document.addEventListener('mouseup', up);
   }
 
+  // wheel scrolling inside windows. wallpaper engine's browser delivers wheel events but never
+  // moves an overflow box on its own (the terminal works around the same thing), so the nearest
+  // scrollable ancestor is scrolled by hand. with none under the pointer, a window may name the
+  // box that should scroll anyway (data-wheel, e.g. the calendar's agenda when wheeling over the
+  // month grid). xterm is left alone: it scrolls its own scrollback or forwards mouse reports.
+  function scrollable(el) {
+    for (let n = el; n && n !== document.body; n = n.parentElement) {
+      if (n.scrollHeight <= n.clientHeight + 1) continue;
+      const oy = getComputedStyle(n).overflowY;
+      if (oy === 'auto' || oy === 'scroll') return n;
+    }
+    return null;
+  }
+  document.addEventListener('wheel', (e) => {
+    if (!e.deltaY || e.defaultPrevented || !(e.target instanceof Element) || e.target.closest('.xterm')) return;
+    const box = scrollable(e.target) || e.target.closest('.win')?.querySelector('[data-wheel]');
+    if (!box) return;
+    e.preventDefault();
+    // deltaMode 0 = pixels, 1 = lines, 2 = pages; touchpads send small pixel deltas
+    box.scrollTop += e.deltaMode === 1 ? e.deltaY * 20 : e.deltaMode === 2 ? e.deltaY * box.clientHeight : e.deltaY;
+  }, { passive: false });
+
   // The media widget's default spot depends on its style; switching style drops its saved rect.
   function syncMediaStyle() {
     DEFAULTS.media = MEDIA_DEFAULTS[mediaStyle];
