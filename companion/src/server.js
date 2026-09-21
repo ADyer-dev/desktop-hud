@@ -77,6 +77,7 @@ function snapshot() {
     todos: store.data.todos,
     notes: store.data.notes,
     notifClearedAt: store.data.notifClearedAt,
+    layout: store.data.layout,
     notifs: notifs.items,
     events: calendar.events,
     calendarConfigured: cfg.calendar.icsUrls.length > 0,

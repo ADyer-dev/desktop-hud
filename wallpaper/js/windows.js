@@ -1,0 +1,133 @@
+/*
+ * Free-floating widget windows: drag by the title bar (or anywhere on
+ * frameless widgets), resize from the bottom-right corner, snap to an 8px grid.
+ * Layout is stored as fractions of the screen in the companion, so it
+ * survives reloads and resolution changes.
+ */
+HUD.windows = (function () {
+  const { $, $$ } = HUD;
+  const GRID = 8;
+  const MARGIN = 12;
+
+  // Defaults for a 16:9 screen, arranged around the portrait (face ≈ 45–70% x).
+  const DEFAULTS = {
+    clock:         { x: 0.325, y: 0.030, w: 0.350, h: 0.150 },
+    terminal:      { x: 0.010, y: 0.020, w: 0.330, h: 0.680 },
+    calendar:      { x: 0.010, y: 0.720, w: 0.150, h: 0.255 },
+    notifications: { x: 0.770, y: 0.020, w: 0.220, h: 0.420 },
+    todo:          { x: 0.770, y: 0.460, w: 0.220, h: 0.260 },
+    media:         { x: 0.385, y: 0.800, w: 0.230, h: 0.120 },
+  };
+
+  let layout = {};
+  let zTop = 10;
+  let saveTimer = null;
+
+  const wins = () => $$('.win[data-win]');
+  const locked = () => document.body.classList.contains('layout-locked');
+  const snap = (v) => Math.round(v / GRID) * GRID;
+
+  function rectFor(id) {
+    const f = layout[id] || DEFAULTS[id] || { x: 0.3, y: 0.3, w: 0.25, h: 0.3 };
+    return { x: f.x * innerWidth, y: f.y * innerHeight, w: f.w * innerWidth, h: f.h * innerHeight, z: f.z };
+  }
+
+  function place(el, r) {
+    const minW = Number(el.dataset.minw || 180), minH = Number(el.dataset.minh || 80);
+    const w = Math.max(minW, Math.min(r.w, innerWidth - MARGIN * 2));
+    const h = Math.max(minH, Math.min(r.h, innerHeight - MARGIN * 2));
+    const x = Math.max(MARGIN, Math.min(r.x, innerWidth - w - MARGIN));
+    const y = Math.max(MARGIN, Math.min(r.y, innerHeight - h - MARGIN));
+    Object.assign(el.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+    if (r.z) { el.style.zIndex = r.z; zTop = Math.max(zTop, r.z); }
+    return { x, y, w, h };
+  }
+
+  function applyAll() {
+    for (const el of wins()) place(el, rectFor(el.dataset.win));
+    HUD.terminal && requestAnimationFrame(HUD.terminal.fitAll);
+  }
+
+  function remember(el) {
+    const id = el.dataset.win;
+    const r = el.getBoundingClientRect();
+    layout[id] = {
+      x: +(r.left / innerWidth).toFixed(4), y: +(r.top / innerHeight).toFixed(4),
+      w: +(r.width / innerWidth).toFixed(4), h: +(r.height / innerHeight).toFixed(4),
+      z: Number(el.style.zIndex) || undefined,
+    };
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => HUD.send({ t: 'store.set', key: 'layout', value: layout }), 250);
+  }
+
+  function front(el) {
+    if (Number(el.style.zIndex) !== zTop) el.style.zIndex = ++zTop;
+  }
+
+  // Elements inside a window that should keep their own mouse behaviour.
+  const INTERACTIVE = 'button, input, textarea, a, .term-tab, .xterm, .cal-day, .todo-item, .note, .no-drag';
+
+  function startDrag(e, el, kind) {
+    e.preventDefault();
+    e.stopPropagation();
+    const start = { mx: e.clientX, my: e.clientY, r: el.getBoundingClientRect() };
+    el.classList.add(kind === 'move' ? 'dragging' : 'resizing');
+    document.body.classList.add('win-busy');
+    const move = (ev) => {
+      const dx = ev.clientX - start.mx, dy = ev.clientY - start.my;
+      if (kind === 'move') place(el, { x: snap(start.r.left + dx), y: snap(start.r.top + dy), w: start.r.width, h: start.r.height });
+      else place(el, { x: start.r.left, y: start.r.top, w: snap(start.r.width + dx), h: snap(start.r.height + dy) });
+      if (kind === 'resize' && el.dataset.win === 'terminal') HUD.terminal.fitAll();
+    };
+    const up = () => {
+      document.removeEventListener('mousemove', move);
+      document.removeEventListener('mouseup', up);
+      el.classList.remove('dragging', 'resizing');
+      document.body.classList.remove('win-busy');
+      remember(el);
+      if (el.dataset.win === 'terminal') HUD.terminal.fitAll();
+      el.dispatchEvent(new Event('win-resized'));
+    };
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', up);
+  }
+
+  function reset() {
+    layout = {};
+    for (const el of wins()) el.style.zIndex = '';
+    zTop = 10;
+    applyAll();
+    HUD.send({ t: 'store.set', key: 'layout', value: layout });
+    for (const el of wins()) el.dispatchEvent(new Event('win-resized'));
+  }
+
+  function setLocked(on) {
+    document.body.classList.toggle('layout-locked', on);
+    $('#dock-lock').textContent = on ? 'Unlock layout' : 'Lock layout';
+    try { localStorage.setItem('hud.layoutLocked', on ? '1' : ''); } catch { /* ignore */ }
+  }
+
+  function start() {
+    for (const el of wins()) {
+      el.append(Object.assign(document.createElement('div'), { className: 'win-resize', title: 'Resize' }));
+      el.addEventListener('mousedown', (e) => {
+        front(el);
+        if (locked() || e.button !== 0) return;
+        if (e.target.classList.contains('win-resize')) return startDrag(e, el, 'resize');
+        const onBar = e.target.closest('.win-bar');
+        const frameless = el.classList.contains('frameless');
+        if ((onBar || frameless) && !e.target.closest(INTERACTIVE)) startDrag(e, el, 'move');
+      });
+    }
+    $('#dock-lock').addEventListener('click', () => setLocked(!locked()));
+    $('#dock-reset').addEventListener('click', reset);
+    try { setLocked(localStorage.getItem('hud.layoutLocked') === '1'); } catch { setLocked(false); }
+
+    HUD.on('state', (m) => { layout = m.layout || {}; applyAll(); });
+    HUD.on('store', (m) => { if (m.key === 'layout') { layout = m.value || {}; applyAll(); } });
+    window.addEventListener('resize', applyAll);
+    applyAll();
+  }
+
+  return { start, reset, applyAll };
+})();
