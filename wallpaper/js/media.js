@@ -27,6 +27,9 @@ HUD.media = (function () {
   }
 
   function renderMeta() {
+    // idle = nothing playing at all (no session), as opposed to paused mid-track (title still
+    // set). hud.css hides #w-media.idle entirely, so the fields below never actually paint while
+    // idle — they're just kept in sync in case that ever changes (e.g. a debug/no-css view).
     const idle = !state.title;
     $('#w-media').classList.toggle('idle', idle);
     $('#media-title').textContent = state.title || 'Nothing playing';
