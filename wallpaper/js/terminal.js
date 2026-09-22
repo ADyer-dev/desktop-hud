@@ -109,7 +109,7 @@ HUD.terminal = (function () {
     // scrollback replayed after a reconnect still contains old osc 52 requests: swallow those,
     // or every reconnect would silently overwrite the clipboard with a stale copy
     term.parser.registerOscHandler(52, (data) => (sessions.get(id)?.replaying ? true : onOsc52(data)));
-    term.onSelectionChange(() => { const me = sessions.get(id); if (me) me.selDirty = true; });
+    term.onSelectionChange(() => { const me = sessions.get(id); if (me) me.selDirty = true; scheduleHints(); });
     term.attachCustomKeyEventHandler((e) => (e.type !== 'keydown' || !shortcut(fromDomEvent(e))));
     pane.addEventListener('mousedown', () => setActive(id));
     // wheel over a plain shell scrolls the scrollback here, not in xterm: its own normal-buffer
@@ -249,6 +249,7 @@ HUD.terminal = (function () {
       s.pane.classList.toggle('popped', s.popped);
     }
     requestAnimationFrame(fitAll);
+    scheduleHints();
   }
 
   function fitAll() {
@@ -281,43 +282,147 @@ HUD.terminal = (function () {
     return true;
   }
 
-  // Local shortcuts shared by both input paths. Returns true when handled.
-  function shortcut(k) {
-    const s = active();
+  // one table drives both the key handler and the hint strip, so the two cannot drift.
+  //   match(k)  true when a relayed/native key is this chord (matchers are mutually exclusive)
+  //   run(k)    performs it; returning false lets the key fall through to the shell
+  //   hint      { id, keys, text, when(ctx) } — what the strip shows. chords that are
+  //             alternates of another (ctrl+shift+tab, ctrl+alt+←→) point at that id with
+  //             `alt` so they share its usage count and its row in the help table.
+  //   when(ctx) contextual visibility; omitted = always. ctx: { n: visible tabs, s: active
+  //             session, focused, sel: text selected, scroll: scrollback to page through }
+  // `keys` is what people read; it is not parsed.
+  const cs = (vk) => (k) => k.ctrl && k.shift && !k.alt && k.vk === vk;
+  const c = (vk) => (k) => k.ctrl && !k.shift && !k.alt && k.vk === vk;
+  const ca = (vk) => (k) => k.ctrl && k.alt && !k.shift && k.vk === vk;
+  const CHORDS = [
+    // documented only: input.js owns this chord because it must work while nothing is focused
+    { hint: { id: 'focus', keys: 'Ctrl+`', text: 'focus widget', when: (x) => !x.focused }, keys: 'Ctrl+` / Ctrl+Shift+`', text: 'focus next / previous widget' },
+    { match: cs(84), run: () => newTerminal('bash'), hint: { id: 'new', keys: 'Ctrl+Shift+T / P', text: 'new bash / ps', when: (x) => x.n <= 1 } },
+    { match: cs(80), run: () => newTerminal('powershell'), alt: 'new' },
+    { match: c(9), run: () => cycle(1), hint: { id: 'cycle', keys: 'Ctrl+Tab', text: 'next tab', when: (x) => x.n >= 2 } },
+    { match: cs(9), run: () => cycle(-1), alt: 'cycle', keys: 'Ctrl+Shift+Tab', text: 'previous tab' },
+    { match: (k) => ca(37)(k) || ca(39)(k), run: (k) => cycle(k.vk === 37 ? -1 : 1), alt: 'cycle', keys: 'Ctrl+Alt+← / →', text: 'previous / next tab' },
     // ctrl+alt+1..9 (matches tab numbers). both input paths report the plain digit as ch for
     // this chord, so requiring an empty ch meant it never fired and typed the digit instead.
     // altgr combos that type a real character (e.g. "{" on german layouts) have a different
     // ch and still fall through to the shell.
-    if (k.ctrl && k.alt && !k.shift && k.vk >= 49 && k.vk <= 57 && (!k.ch || k.ch === String(k.vk - 48))) {
-      const id = [...sessions.keys()][k.vk - 49];
-      if (id) setActive(id);
-      return true;
-    }
-    if (k.ctrl && k.alt && !k.shift && (k.vk === 37 || k.vk === 39)) { cycle(k.vk === 37 ? -1 : 1); return true; } // ctrl+alt+left/right
-    if (k.ctrl && k.shift && !k.alt) {
-      switch (k.vk) {
-        case 67: copy(); return true;                          // Ctrl+Shift+C
-        case 86: paste(); return true;                         // Ctrl+Shift+V
-        case 84: newTerminal('bash'); return true;             // Ctrl+Shift+T
-        case 80: newTerminal('powershell'); return true;       // Ctrl+Shift+P
-        case 79: if (s) popOut(s.id); return true;             // Ctrl+Shift+O
-        case 87: if (s) closeTerminal(s.id); return true;      // Ctrl+Shift+W
-        case 9: cycle(-1); return true;                        // Ctrl+Shift+Tab
-        case 36: if (s) s.term.scrollToTop(); return true;
-        case 35: if (s) s.term.scrollToBottom(); return true;
-        case 71: toggleLayout(); return true;                  // Ctrl+Shift+G
-      }
-    }
-    if (k.ctrl && !k.shift && !k.alt) {
-      if (k.vk === 9) { cycle(1); return true; }               // Ctrl+Tab
-      if (k.vk === 86) { paste(); return true; }               // Ctrl+V (like Windows Terminal)
-      if (k.vk === 67 && copy()) return true;                  // Ctrl+C copies when there's a selection
-    }
-    if (k.shift && !k.ctrl && !k.alt && s && (k.vk === 33 || k.vk === 34)) { s.term.scrollPages(k.vk === 33 ? -1 : 1); return true; }
+    { match: (k) => k.ctrl && k.alt && !k.shift && k.vk >= 49 && k.vk <= 57 && (!k.ch || k.ch === String(k.vk - 48)),
+      run: (k) => { const id = [...sessions.keys()][k.vk - 49]; if (id) setActive(id); },
+      hint: { id: 'jump', keys: 'Ctrl+Alt+1…9', text: 'tab n', when: (x) => x.n >= 3 } },
+    { match: cs(87), run: () => { const s = active(); if (s) closeTerminal(s.id); }, hint: { id: 'close', keys: 'Ctrl+Shift+W', text: 'close', when: (x) => !!x.s } },
+    { match: cs(79), run: () => { const s = active(); if (s) popOut(s.id); }, hint: { id: 'popout', keys: 'Ctrl+Shift+O', text: 'pop out', when: (x) => !!x.s } },
+    { match: cs(71), run: toggleLayout, hint: { id: 'grid', keys: 'Ctrl+Shift+G', text: 'tabs / grid', when: (x) => x.n >= 2 } },
+    // ctrl+c copies only while text is selected; otherwise it must reach the shell as sigint
+    { match: c(67), run: () => copy(), hint: { id: 'copy', keys: 'Ctrl+C', text: 'copy', when: (x) => x.sel } },
+    { match: cs(67), run: () => { copy(); }, alt: 'copy', keys: 'Ctrl+Shift+C', text: 'copy (always safe)' },
+    { match: c(86), run: paste, hint: { id: 'paste', keys: 'Ctrl+V', text: 'paste', when: (x) => x.focused } },   // like windows terminal
+    { match: cs(86), run: paste, alt: 'paste', keys: 'Ctrl+Shift+V', text: 'paste' },
+    { match: (k) => k.shift && !k.ctrl && !k.alt && (k.vk === 33 || k.vk === 34), run: (k) => { const s = active(); if (!s) return false; s.term.scrollPages(k.vk === 33 ? -1 : 1); },
+      hint: { id: 'scroll', keys: 'Shift+PgUp / PgDn', text: 'scroll', when: (x) => x.scroll } },
+    { match: cs(36), run: () => { const s = active(); if (s) s.term.scrollToTop(); }, alt: 'scroll', keys: 'Ctrl+Shift+Home / End', text: 'scroll to top / bottom' },
+    { match: cs(35), run: () => { const s = active(); if (s) s.term.scrollToBottom(); }, alt: 'scroll' },
     // plain pgup/pgdn: powershell and bash ignore the escape sequence, so at a shell prompt the
     // keys did nothing. there they page the scrollback; apps that draw their own view get them.
-    if (!k.shift && !k.ctrl && !k.alt && s && (k.vk === 33 || k.vk === 34) && ownsScrollback(s.term)) { s.term.scrollPages(k.vk === 33 ? -1 : 1); return true; }
+    // no hint: it is what anyone would try first anyway.
+    { match: (k) => !k.shift && !k.ctrl && !k.alt && (k.vk === 33 || k.vk === 34),
+      run: (k) => { const s = active(); if (!s || !ownsScrollback(s.term)) return false; s.term.scrollPages(k.vk === 33 ? -1 : 1); } },
+  ];
+  const HINTS = CHORDS.filter((x) => x.hint).map((x) => x.hint);
+
+  // Local shortcuts shared by both input paths. Returns true when handled.
+  function shortcut(k) {
+    if (helpOpen() && k.vk === 27 && !k.ctrl && !k.alt && !k.shift) { showHelp(false); return true; } // esc closes the shortcut table
+    for (const ch of CHORDS) {
+      if (!ch.match || !ch.match(k)) continue;
+      if (ch.run(k) === false) return false;
+      noteUse(ch.alt || (ch.hint && ch.hint.id));
+      return true;
+    }
     return false;
+  }
+
+  // ---------------------------------------------------------------- hints
+  // the strip under the tab bar. modes: 'show' (every chord, muted), 'contextual' (only the
+  // chords that make sense right now, and each one retires after LEARNED uses so the strip
+  // teaches itself out of the way), 'off'. the wallpaper property is the default; the "?"
+  // popover can override it from the hud. the override remembers which property value it
+  // was made against, so changing the property in wallpaper engine later wins again.
+  const LEARNED = 5;
+  const hintUse = () => HUD.ui.get('termHintUse') || {};
+  function hintMode() {
+    const base = HUD.props.terminal_hints || 'contextual';
+    const o = HUD.ui.get('termHints');
+    return o && o.base === base ? o.mode : base;
+  }
+  function setHintMode(mode) {
+    HUD.ui.set('termHints', { mode, base: HUD.props.terminal_hints || 'contextual' });
+    renderHints();
+    renderHelp();
+  }
+  function noteUse(id) {
+    if (!id) return;
+    const use = hintUse();
+    if ((use[id] || 0) >= LEARNED) return; // stop writing once retired
+    HUD.ui.set('termHintUse', { ...use, [id]: (use[id] || 0) + 1 });
+    scheduleHints();
+  }
+
+  const scrollable = (term) => term.buffer.active.type === 'normal' && term.buffer.active.length > term.rows;
+  function hintContext() {
+    const s = active();
+    return {
+      n: visible().length, s,
+      focused: $('#w-terminal').classList.contains('hud-focused'),
+      sel: !!(s && s.term.hasSelection()),
+      scroll: !!(s && scrollable(s.term)),
+    };
+  }
+
+  let hintsKey = '';
+  let hintsRaf = 0;
+  // coalesce the bursts from selection drags and output into one render per frame
+  function scheduleHints() { if (!hintsRaf) hintsRaf = requestAnimationFrame(() => { hintsRaf = 0; renderHints(); }); }
+  function renderHints() {
+    const mode = hintMode();
+    const el = $('#term-hints');
+    const on = mode !== 'off';
+    $('#w-terminal').classList.toggle('hints', on);
+    el.classList.toggle('hidden', !on);
+    if (!on) { hintsKey = ''; return; }
+    const ctx = hintContext(), use = hintUse();
+    const shown = HINTS.filter((x) => mode === 'show' || ((!x.when || x.when(ctx)) && (use[x.id] || 0) < LEARNED));
+    const key = mode + ':' + shown.map((x) => x.id).join(',');
+    if (key === hintsKey) return; // same rows as last time: leave the dom alone
+    hintsKey = key;
+    el.textContent = '';
+    for (const x of shown) el.append(h('span', { class: 'hint' }, h('kbd', null, x.keys), ' ', x.text));
+    if (!shown.length) el.append(h('span', { class: 'hint faint' }, 'shortcuts learned — ? lists them'));
+  }
+
+  // "?" popover: the full table (every chord, alternates included) plus the mode switch
+  const helpOpen = () => !$('#term-help-pop').classList.contains('hidden');
+  function showHelp(on) {
+    $('#term-help-pop').classList.toggle('hidden', !on);
+    $('#term-help').classList.toggle('active', on);
+    if (on) renderHelp();
+  }
+  function renderHelp() {
+    const pop = $('#term-help-pop');
+    pop.textContent = '';
+    const rows = [];
+    for (const ch of CHORDS) {
+      if (ch.hint) rows.push([ch.keys || ch.hint.keys, ch.text || ch.hint.text]);
+      else if (ch.keys) rows.push([ch.keys, ch.text]); // alternates with their own wording
+    }
+    const mode = hintMode();
+    pop.append(
+      h('table', null, rows.map(([k, t]) => h('tr', null, h('td', null, h('kbd', null, k)), h('td', null, t)))),
+      h('div', { class: 'modes' },
+        h('span', { class: 'lbl' }, 'hints'),
+        ...[['show', 'All'], ['contextual', 'Contextual'], ['off', 'Off']].map(([m, label]) =>
+          h('button', { class: 'bar-tab' + (m === mode ? ' active' : ''), onclick: () => setHintMode(m) }, label)),
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'bar-btn', title: 'Show retired hints again', onclick: () => { HUD.ui.set('termHintUse', {}); hintsKey = ''; renderHints(); } }, 'Reset')));
   }
 
   function onRelayedKey(k) {
@@ -338,13 +443,18 @@ HUD.terminal = (function () {
   function start() {
     for (const b of document.querySelectorAll('#w-terminal [data-new]')) b.addEventListener('click', () => newTerminal(b.dataset.new));
     $('#term-layout').addEventListener('click', toggleLayout);
+    $('#term-help').addEventListener('click', () => showHelp(!helpOpen()));
+    // ctrl+` lives in input.js; count it here so its hint retires like the rest
+    document.addEventListener('hud:focuschord', () => noteUse('focus'));
+    // click-away closes the popover; the ? button toggles it itself
+    document.addEventListener('mousedown', (e) => { if (helpOpen() && !e.target.closest('#term-help-pop, #term-help')) showHelp(false); }, true);
     // document-level: a drag usually ends outside the pane it started in. deferred one tick
     // so xterm has finalized the selection for this mouseup first.
     document.addEventListener('mouseup', () => setTimeout(copySelections, 0));
     $('#term-tabs').addEventListener('dblclick', (e) => { if (!e.target.closest('.term-tab')) newTerminal(); });
-    HUD.input.register({ el: $('#w-terminal'), primary: true, onKey: onRelayedKey, onFocus: () => { try { active()?.term.focus(); } catch { /* ignore */ } },
+    HUD.input.register({ el: $('#w-terminal'), primary: true, onKey: onRelayedKey, onFocus: () => { try { active()?.term.focus(); } catch { /* ignore */ } scheduleHints(); },
       // hollow the cursor when ctrl+` moves focus to another widget
-      onBlur: () => { try { active()?.term.blur(); } catch { /* ignore */ } } });
+      onBlur: () => { try { active()?.term.blur(); } catch { /* ignore */ } scheduleHints(); } });
 
     HUD.on('state', (m) => {
       // fresh page: reopen the tab and layout that were showing before the reload
@@ -367,6 +477,9 @@ HUD.terminal = (function () {
       if (!s) return;
       s.term.write(m.data);
       if (m.id !== activeId && layout === 'tabs' && !s.activity) { s.activity = true; renderTabs(); }
+      // the scroll hint appears once the active tab has more than a screenful (checked per
+      // frame, not per chunk: write() parses asynchronously)
+      if (m.id === activeId) scheduleHints();
     });
     HUD.on('term.exit', (m) => { removeSession(m.id); render(); });
     HUD.on('disconnected', () => { for (const id of [...sessions.keys()]) removeSession(id); render(); });
@@ -386,6 +499,7 @@ HUD.terminal = (function () {
         for (const s of sessions.values()) s.term.options.fontSize = Number(p.terminal_font_size);
         requestAnimationFrame(fitAll);
       }
+      if (changed.includes('terminal_hints')) { renderHints(); if (helpOpen()) renderHelp(); }
     });
     render();
   }

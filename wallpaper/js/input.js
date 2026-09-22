@@ -34,6 +34,9 @@ HUD.input = (function () {
   // so win+d then ctrl+` reaches a widget without the mouse.
   const isFocusChord = (k) => k.vk === 192 && k.ctrl && !k.alt;
   function focusNext(dir) {
+    // the terminal's hint strip counts uses of this chord like its own (see terminal.js);
+    // announced here because both key paths below end up in this function
+    document.dispatchEvent(new CustomEvent('hud:focuschord'));
     const shown = targets.filter((t) => t.el.offsetParent);
     if (!shown.length) return;
     const i = shown.indexOf(active);

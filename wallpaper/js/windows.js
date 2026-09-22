@@ -160,7 +160,7 @@ HUD.windows = (function () {
         front(el);
         if (locked() || e.button !== 0) return;
         if (e.target.classList.contains('win-resize')) return startDrag(e, el, 'resize');
-        const onBar = e.target.closest('.win-bar');
+        const onBar = e.target.closest('.win-bar, .term-hints');
         const frameless = el.classList.contains('frameless');
         if ((onBar || frameless) && !e.target.closest(INTERACTIVE)) startDrag(e, el, 'move');
       });
