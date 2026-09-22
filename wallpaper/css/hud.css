@@ -98,6 +98,34 @@ body.layout-locked .win-bar { cursor: default; }
 .win:hover > .win-resize { opacity: 1; }
 body.layout-locked .win-resize { display: none; }
 
+/* small round icon button (collapsed widgets, e.g. the notifications bell): muted grey glass so it
+   reads on any wallpaper without drawing the eye. a dot marks something new. reusable by any widget. */
+.hud-icon {
+  position: relative; display: grid; place-items: center; flex: none;
+  width: calc(34px * var(--scale)); height: calc(34px * var(--scale)); border-radius: 50%;
+  color: var(--text-faint); background: var(--glass); border: 1px solid var(--line);
+  backdrop-filter: blur(22px) saturate(120%);
+  box-shadow: 0 1px 0 var(--glass-hi) inset, 0 8px 20px -8px rgb(0 0 0 / .5);
+  transition: color .15s, background .15s, border-color .15s;
+}
+.hud-icon:hover { color: var(--text); border-color: var(--line-strong); }
+.hud-icon svg { width: 50%; height: 50%; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.hud-icon-dot {
+  display: none; position: absolute; top: 20%; right: 20%; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 0 2px rgb(9 9 10 / .85);
+}
+.hud-icon.unread { color: var(--text-dim); }
+.hud-icon.unread .hud-icon-dot { display: block; }
+
+/* collapsed widgets: the window keeps its saved rect (so expanding restores it) but draws nothing
+   and ignores the mouse, except for its icon pinned to the top-right corner. */
+.win.collapsed, .win.collapsed.dragging, .win.collapsed.hud-focused {
+  background: transparent; border-color: transparent; box-shadow: none; backdrop-filter: none; pointer-events: none;
+}
+.win.collapsed > :not(.win-collapsed-icon) { display: none !important; }
+.win-collapsed-icon { position: absolute; top: 0; right: 0; pointer-events: auto; }
+.win:not(.collapsed) > .win-collapsed-icon { display: none; }
+
 /* Frameless widgets: no glass until hovered (to show they're movable). */
 .win.frameless { background: transparent; border-color: transparent; box-shadow: none; backdrop-filter: none; cursor: grab; }
 .win.frameless:hover { border-color: rgb(255 255 255 / .12); border-style: dashed; }
