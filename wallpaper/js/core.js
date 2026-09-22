@@ -74,8 +74,13 @@ window.HUD = (function () {
   // (or, in a plain browser, the project.json defaults below). `overrides` is the hud's own
   // settings panel (settings.js): persisted in the companion store under `settings` and
   // mirrored to localStorage, so a value set before the companion knows that key still sticks.
-  // `props` is the merge every widget reads. overrides win over wallpaper engine's panel, so
-  // the hud looks the same whether the page is opened through we or through the companion.
+  // `props` is the merge every widget reads.
+  //
+  // precedence: hud override > we panel > project.json default, so the hud looks the same
+  // whether the page is opened through we or through the companion. one exception keeps we's
+  // panel meaningful: a we edit made while the page runs is the newest intent, so it drops the
+  // hud override for that key (last edit wins, and the drop is persisted like any reset). we's
+  // first call after load only replays its saved values, not an edit, so overrides survive it.
   const base = {};
   let overrides = {};
   const props = {};
@@ -93,10 +98,20 @@ window.HUD = (function () {
     }
     if (changed.length) propHandlers.forEach((fn) => fn(props, changed));
   }
+  let weReplayed = false;
   window.wallpaperPropertyListener = {
     applyUserProperties(p) {
-      for (const [k, v] of Object.entries(p)) base[k] = v.value;
-      recompute();
+      const edited = [];
+      for (const [k, v] of Object.entries(p)) {
+        // only a real change counts: we may resend unchanged values alongside the edited one
+        if (weReplayed && k in overrides && base[k] !== v.value) edited.push(k);
+        base[k] = v.value;
+      }
+      weReplayed = true;
+      if (!edited.length) { recompute(); return; }
+      const next = { ...overrides };
+      for (const k of edited) delete next[k];
+      setOverrides(next, true); // recomputes too
     },
   };
   // Defaults for running in a normal browser. Mirrors project.json: settings.js owns the full
@@ -112,7 +127,7 @@ window.HUD = (function () {
   function applyStillProps() {
     let fromUrl = {};
     try { fromUrl = JSON.parse(query.get('props') || '{}'); } catch { /* a bad query falls back to the defaults */ }
-    Object.assign(base, fromUrl, { theme_motion: false, theme_audio: false });
+    Object.assign(base, fromUrl, { theme_motion: false, theme_audio: false, theme_mouse: 0 });
     Object.assign(props, base);
   }
 

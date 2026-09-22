@@ -21,7 +21,7 @@ HUD.scene = (function () {
     precision highp float;
     varying vec2 v;
     uniform sampler2D uGirl, uEarring;
-    uniform vec2 uScale;
+    uniform vec2 uScale, uShift;
     uniform vec3 uTop, uBottom;
     uniform float uTime, uMotion, uEarringOn, uCA, uPulse, uGrain;
 
@@ -38,7 +38,7 @@ HUD.scene = (function () {
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 
     void main() {
-      vec2 u = (v - 0.5) * uScale + 0.5;
+      vec2 u = (v - 0.5) * uScale + 0.5 + uShift;                      // uShift: mouse parallax
       // cloud motion: slow, low-frequency UV drift
       float t = uTime * 0.35;
       u += uMotion * 0.0011 * vec2(sin(u.y * 7.0 + t) + 0.5 * sin(u.y * 13.0 - t * 1.3),
@@ -56,7 +56,12 @@ HUD.scene = (function () {
   let gl, canvas, textures = {};
   const uni = {};
   let mode = 'none';
-  const opts = { colored: false, earring: true, motion: 1, audio: true, brightness: 1, glitch: 0.25 };
+  const opts = { colored: false, earring: true, motion: 1, audio: true, brightness: 1, glitch: 0.25, audioGain: 1, mouse: 0 };
+  // mouse response: the cursor as -0.5..0.5 of the screen (target) and the eased value the shader
+  // gets (shift), so the parallax glides instead of snapping. leaving the page recentres it
+  const pointer = { tx: 0, ty: 0, x: 0, y: 0 };
+  document.addEventListener('mousemove', (e) => { pointer.tx = e.clientX / innerWidth - 0.5; pointer.ty = e.clientY / innerHeight - 0.5; });
+  document.addEventListener('mouseleave', () => { pointer.tx = 0; pointer.ty = 0; });
   let lastFrame = 0;
 
   const load = (src) => new Promise((resolve, reject) => {
@@ -88,7 +93,7 @@ HUD.scene = (function () {
     const loc = gl.getAttribLocation(prog, 'p');
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    for (const n of ['uGirl', 'uEarring', 'uScale', 'uTop', 'uBottom', 'uTime', 'uMotion', 'uEarringOn', 'uCA', 'uPulse', 'uGrain']) {
+    for (const n of ['uGirl', 'uEarring', 'uScale', 'uShift', 'uTop', 'uBottom', 'uTime', 'uMotion', 'uEarringOn', 'uCA', 'uPulse', 'uGrain']) {
       uni[n] = gl.getUniformLocation(prog, n);
     }
     const isGL2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
@@ -130,7 +135,11 @@ HUD.scene = (function () {
     const a = HUD.audio;
     // cover-fit the 16:9 art, with ~1% headroom so the drift never shows an edge
     const va = innerWidth / innerHeight, ta = textures.w / textures.h;
-    const zoom = 1.01;
+    // the extra zoom is headroom for the parallax, so a full shift never uncovers an edge
+    const zoom = 1.01 + 0.012 * opts.mouse;
+    pointer.x += (pointer.tx - pointer.x) * 0.08; pointer.y += (pointer.ty - pointer.y) * 0.08;
+    // the scene leans away from the cursor (uv moves with it), at most ~0.6% of the art
+    gl.uniform2f(uni.uShift, pointer.x * 0.012 * opts.mouse, pointer.y * 0.012 * opts.mouse);
     const b = opts.brightness;
     gl.uniform2f(uni.uScale, (va > ta ? 1 : va / ta) / zoom, (va > ta ? ta / va : 1) / zoom);
     gl.uniform3f(uni.uTop, 0.173 * b, 0.173 * b, 0.173 * b);
@@ -140,8 +149,11 @@ HUD.scene = (function () {
     gl.uniform1f(uni.uEarringOn, opts.earring ? 1 : 0);
     // Glitch only flickers on beats (not loudness), scaled by the user's intensity.
     // At 25% a peak kick shifts channels ~1.5-3px on 1440p; 100% is the dramatic look.
-    gl.uniform1f(uni.uCA, opts.audio ? Math.pow(a.beat, 1.5) * 0.32 * opts.glitch : 0);
-    gl.uniform1f(uni.uPulse, opts.audio ? a.treble * 0.05 * Math.min(1, opts.glitch * 2) : 0);
+    // sensitivity multiplies what the detector reports, capped at 1 so 200% makes soft kicks
+    // land like hard ones rather than overdriving the effect past its designed peak
+    const beat = Math.min(1, a.beat * opts.audioGain), treble = Math.min(1, a.treble * opts.audioGain);
+    gl.uniform1f(uni.uCA, opts.audio ? Math.pow(beat, 1.5) * 0.32 * opts.glitch : 0);
+    gl.uniform1f(uni.uPulse, opts.audio ? treble * 0.05 * Math.min(1, opts.glitch * 2) : 0);
     gl.uniform1f(uni.uGrain, 0.018);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, opts.colored ? textures.colored : textures.bw);
@@ -224,6 +236,8 @@ HUD.scene = (function () {
       opts.audio = p.theme_audio !== false;
       opts.brightness = Number(p.theme_brightness ?? 100) / 100;
       opts.glitch = Number(p.theme_glitch ?? 25) / 100;
+      opts.audioGain = Number(p.theme_audio_gain ?? 100) / 100;
+      opts.mouse = Number(p.theme_mouse ?? 0) / 100;
       if (mode !== 'none') applyOpts();
     });
     let images;

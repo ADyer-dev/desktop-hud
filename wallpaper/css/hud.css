@@ -132,6 +132,20 @@ body.layout-locked .win-resize { display: none; }
 body.layout-locked .win.frameless { cursor: default; }
 body.layout-locked .win.frameless:hover { border-color: transparent; }
 
+/* Icon widgets (the settings cog): a small muted glyph that blends into the scene until hovered.
+   fixed size (overrides the inline size windows.js sets), no resize grip, no dashed outline.
+   generic on purpose so other collapsed widgets can reuse it with their own glyph. */
+.win.icon-widget {
+  width: calc(34px * var(--scale)) !important; height: calc(34px * var(--scale)) !important;
+  display: grid; place-items: center; border-radius: 50%; cursor: pointer; color: var(--text-faint); opacity: .55;
+  transition: opacity .2s, color .2s, background .2s;
+}
+.win.icon-widget:hover, .win.icon-widget.active { opacity: 1; color: var(--text); background: rgb(255 255 255 / .06); border-color: transparent; }
+.win.icon-widget > .win-resize { display: none; }
+body.layout-locked .win.icon-widget { cursor: pointer; } /* locked: still a button, just not movable */
+.icon-widget-glyph { width: 58%; height: 58%; fill: currentColor; pointer-events: none; transition: rotate .4s var(--ease); }
+.win.icon-widget.active .icon-widget-glyph { rotate: 60deg; }
+
 .hud-input, .note textarea {
   width: 100%; font: inherit; color: var(--text);
   background: rgb(255 255 255 / .04); border: 1px solid var(--line);
