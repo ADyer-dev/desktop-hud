@@ -72,7 +72,10 @@ HUD.notifications = (function () {
     for (const n of visible) {
       const fresh = !firstRender && !seen.has(n.id);
       seen.add(n.id);
-      list.append(h('li', { class: 'notif' + (fresh ? ' fresh' : '') + (n.id === selId ? ' sel' : ''), 'data-id': n.id, title: `Open ${n.app}`, onclick: (e) => open(n, e.currentTarget) },
+      // the tooltip says what a click can reach: the conversation when the toast carries its own
+      // link (slack, signal), otherwise only the app (discord's toasts have no link at all)
+      const title = n.deep ? `Open this conversation in ${n.app}` : `Open ${n.app} (this notification carries no link to its message)`;
+      list.append(h('li', { class: 'notif' + (fresh ? ' fresh' : '') + (n.id === selId ? ' sel' : ''), 'data-id': n.id, title, onclick: (e) => open(n, e.currentTarget) },
         h('div', { class: 'notif-avatar' }, (n.app[0] || '?').toUpperCase()),
         h('div', { class: 'notif-main' },
           h('div', { class: 'notif-top' }, h('span', { class: 'notif-app' }, n.app), h('span', null, '· ' + ago(n.time))),
