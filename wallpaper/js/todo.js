@@ -165,8 +165,8 @@ HUD.todo = (function () {
 
     target = HUD.input.register({
       el: $('#w-todo'),
-      // repo/label rows and label chips are part of the issue form: clicking them keeps the keyboard
-      accepts: (t) => t.matches('input, textarea') || !!t.closest('.gh-repo-row, .gh-chip'),
+      // repo/label rows, label chips and the draft card are part of the issue tab: clicking them keeps the keyboard
+      accepts: (t) => t.matches('input, textarea') || !!t.closest('.gh-repo-row, .gh-chip, .gh-card'),
       // focused from the keyboard (ctrl+`): there was no click to choose a field
       onFocus: () => { if (!editing) setEditing(defaultField()); },
       onBlur: () => setEditing(null),

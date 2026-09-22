@@ -4,14 +4,19 @@
  * the companion owns the token (companion/src/github.js); this side only sends
  * { repo, labels, title, body } and shows the result. repos are whatever the token can
  * reach and labels are the chosen repo's own, both fetched through the companion and
- * picked from filterable lists. the form is keyboard-first: type to filter, ↑↓ enter,
- * tab between fields, ctrl+l jumps to the labels, ctrl+enter files. the draft is saved in
- * the companion store, so a wallpaper reload or a failed request never loses a write-up.
+ * picked from filterable lists. the draft is saved in the companion store, so a wallpaper
+ * reload or a failed request never loses a write-up.
  *
- * capture box (top of the form): one sentence, enter, and the companion's local model
- * (companion/src/llm.js) fills repo, labels, title and body in below for a glance and
- * ctrl+enter. the box only shows while the companion reports the model as available; the
- * form underneath is the same manual form either way.
+ * the tab is a capture box and a card (issue #6). one sentence, enter, and the companion's
+ * local model (companion/src/llm.js) drafts repo, labels, title and body, shown as a
+ * read-only card for a glance and ctrl+enter. the form fields (repo, labels, title, body)
+ * only appear on demand: ctrl+e, the card's edit button, or a click on the card open the
+ * same draft as fields; done (ctrl+e again) shows the card. while the companion reports the
+ * model as unavailable the capture box is hidden and the fields are the tab, as before:
+ * with no model they are the only way to write an issue.
+ *
+ * keyboard-first throughout: type to filter, ↑↓ enter, tab between fields, ctrl+l jumps to
+ * the labels, ctrl+e toggles the fields, ctrl+enter files from anywhere in the tab.
  */
 HUD.issues = (function () {
   const { $, $$, h } = HUD;
@@ -20,10 +25,12 @@ HUD.issues = (function () {
   let repos = null;       // [{ repo, private }] once loaded
   let labels = null;      // [{ name, color, description }] of labelsFor once loaded
   let labelsFor = '';     // the repo the label list belongs to
-  let state = { repo: '', labels: [], title: '', body: '', note: '', recent: [] };
+  // kind and priority are what the model classified the draft as; empty for a typed draft
+  let state = { repo: '', labels: [], title: '', body: '', note: '', kind: '', priority: '', recent: [] };
   let configured = true;
   let llm = { status: 'off', reason: '' }; // drafting model, as reported by the companion
-  let loading = false, loadingLabels = false, sending = false, drafting = false;
+  let loading = false, loadingLabels = false, sending = false, drafting = false, enriching = false;
+  let editOpen = false;   // fields shown instead of the card (only meaningful with the model on)
   let hi = 0, hiLabel = 0; // highlighted rows in the repo / label lists
   let saveTimer = null;
 
@@ -46,7 +53,7 @@ HUD.issues = (function () {
     if (!r || r.error) { status(r ? r.error : 'No reply from the companion.', 'error'); return; }
     repos = r.repos;
     // a remembered repo the token no longer sees would only fail on submit: drop it now
-    if (state.repo && !repos.some((x) => x.repo === state.repo)) { state.repo = ''; state.labels = []; $('#gh-repo').value = ''; saveSoon(); renderChips(); }
+    if (state.repo && !repos.some((x) => x.repo === state.repo)) { state.repo = ''; state.labels = []; $('#gh-repo').value = ''; saveSoon(); renderChips(); renderCard(); }
     // an empty list is almost always a token without repository access, not an empty account
     if (repos.length) status('');
     else status('The token cannot see any repository: give it access to your repos (Issues: read & write).', 'error');
@@ -113,6 +120,7 @@ HUD.issues = (function () {
     }
     renderChips();
     renderLabelList();
+    renderCard(); // the card's chips take their colours from this list
   }
 
   function labelMatches() {
@@ -139,15 +147,20 @@ HUD.issues = (function () {
     if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
   }
 
+  // the colour github shows for a chosen label, once the repo's list is here; none until then
+  function labelColor(name) {
+    const l = labelsFor === state.repo ? (labels || []).find((x) => x.name === name) : null;
+    return l ? `background:#${l.color}` : '';
+  }
+
   // chosen labels, shown as chips in front of the filter box; clicking one removes it
   function renderChips() {
     const box = $('#gh-chips');
     box.textContent = '';
     for (const name of state.labels) {
-      const l = labelsFor === state.repo ? (labels || []).find((x) => x.name === name) : null;
       box.append(h('button', { type: 'button', class: 'gh-chip no-drag', title: 'Remove label',
         onmousedown: (e) => { e.preventDefault(); e.stopPropagation(); toggleLabel(name); } },
-        h('span', { class: 'gh-dot', style: l ? `background:#${l.color}` : '' }), name));
+        h('span', { class: 'gh-dot', style: labelColor(name) }), name));
     }
     $('#gh-label').placeholder = state.labels.length ? 'Add label…' : 'Labels — type to filter, ↑↓ Enter toggles';
   }
@@ -165,9 +178,98 @@ HUD.issues = (function () {
     else $('#gh-label').value = ''; // the filter only means something while the list is open
   }
 
+  // ---------------------------------------------------------------- card
+  // the draft as a read-only card, or the same draft as fields. the fields are the tab while
+  // the model is off (nothing else could write a draft) and otherwise only while editOpen.
+  const showFields = () => configured && (editOpen || !llmAvailable());
+  const hasDraft = () => !!(state.title || state.body || state.labels.length);
+  const shortRepo = (repo) => String(repo || '').split('/').pop();
+
+  function renderCard() {
+    const card = $('#gh-card');
+    $('#gh-fields').classList.toggle('hidden', !showFields());
+    // "done" only makes sense when there is a card to go back to
+    $('#gh-done').classList.toggle('hidden', !llmAvailable());
+    card.classList.toggle('hidden', showFields() || !hasDraft());
+    card.classList.toggle('busy', enriching);
+    if (card.classList.contains('hidden')) return;
+    card.textContent = '';
+    // a press anywhere on the card opens the fields at the part pressed. mousedown, not
+    // click: the widget's mousedown handler would otherwise drop the editing field first
+    const open = (id) => (e) => { e.preventDefault(); e.stopPropagation(); setEdit(true, $(id)); };
+    card.append(
+      h('div', { class: 'gh-card-head' },
+        h('span', { class: 'repo no-drag', title: state.repo || 'No repository', onmousedown: open('#gh-repo') }, state.repo ? shortRepo(state.repo) : 'no repository'),
+        state.kind ? h('span', { class: 'gh-badge', 'data-kind': state.kind }, state.kind) : null,
+        state.priority ? h('span', { class: 'gh-badge', 'data-priority': state.priority }, state.priority) : null,
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', class: 'gh-card-btn no-drag', title: 'Edit the draft (Ctrl+E)', onmousedown: open('#gh-title') }, 'Edit')),
+      h('div', { class: 'gh-card-title no-drag' + (state.title ? '' : ' faint'), onmousedown: open('#gh-title') }, state.title || 'Untitled — a title is required'),
+      state.labels.length ? h('div', { class: 'gh-card-labels no-drag', onmousedown: open('#gh-label') },
+        state.labels.map((name) => h('span', { class: 'gh-chip' }, h('span', { class: 'gh-dot', style: labelColor(name) }), name))) : null,
+      state.body ? h('div', { class: 'gh-card-body no-drag', onmousedown: open('#gh-body') }, md(state.body)) : null,
+      h('div', { class: 'gh-card-foot' }, enriching ? 'Exploring the code — the card grows when it is done' : 'Ctrl+Enter files · Ctrl+E edits'));
+  }
+
+  // open = fields instead of the card (field = the one to land in), false = back to the card.
+  // a toggle from the keyboard lands where it makes sense: the title, or the repo when none
+  function setEdit(open, field) {
+    editOpen = !!open;
+    renderCard();
+    HUD.todo.edit(open ? field || $(state.repo ? '#gh-title' : '#gh-repo') : defaultField());
+  }
+
+  // the body is markdown, from the model or typed. render the little the drafts use —
+  // headings, bullet and numbered lists, fenced code, paragraphs, **bold**, `code` — as
+  // elements built one by one, never as html: nothing the model writes can become markup
+  function md(text) {
+    const frag = document.createDocumentFragment();
+    let list = null, para = [], fence = null;
+    const endPara = () => { if (para.length) { frag.append(h('p', {}, inline(para.join(' ')))); para = []; } };
+    for (const raw of String(text).replace(/\r/g, '').split('\n')) {
+      const line = raw.trimEnd();
+      if (fence) { if (/^\s*```/.test(line)) { frag.append(h('pre', {}, fence.join('\n'))); fence = null; } else fence.push(raw); continue; }
+      if (/^\s*```/.test(line)) { endPara(); list = null; fence = []; continue; }
+      if (!line.trim()) { endPara(); list = null; continue; }
+      // "## heading", or a line that is only a bold phrase, the way the drafts mark their
+      // sections ("**what happens**", "**likely cause** (medium confidence)")
+      const hd = /^#{1,6}\s+(.*)/.exec(line) || /^(\*\*[^*\n]+\*\*(?:\s*\([^)\n]*\))?:?)$/.exec(line.trim());
+      if (hd) { endPara(); list = null; frag.append(h('div', { class: 'h' }, inline(hd[1]))); continue; }
+      const li = /^\s*(?:[-*+]|\d+[.)])\s+(.*)/.exec(line);
+      if (li) {
+        endPara();
+        const tag = /^\s*\d/.test(line) ? 'ol' : 'ul';
+        if (!list || list.tagName.toLowerCase() !== tag) { list = h(tag, {}); frag.append(list); }
+        list.append(h('li', {}, inline(li[1])));
+        continue;
+      }
+      // an indented line right under a bullet continues it
+      if (list && /^\s{2,}/.test(raw)) { list.lastChild.append(' ', ...inline(line.trim())); continue; }
+      list = null;
+      para.push(line.trim());
+    }
+    endPara();
+    if (fence) frag.append(h('pre', {}, fence.join('\n'))); // unterminated fence: show what is there
+    return frag;
+  }
+
+  // `code` and **bold**; everything else stays text
+  function inline(s) {
+    const out = [];
+    const re = /`[^`\n]+`|\*\*[^*\n]+\*\*/g;
+    let last = 0, m;
+    while ((m = re.exec(s))) {
+      if (m.index > last) out.push(s.slice(last, m.index));
+      out.push(m[0][0] === '`' ? h('code', {}, m[0].slice(1, -1)) : h('strong', {}, m[0].slice(2, -2)));
+      last = m.index + m[0].length;
+    }
+    if (last < s.length) out.push(s.slice(last));
+    return out;
+  }
+
   // ---------------------------------------------------------------- drafting
   // the capture box is only offered while the companion says the model can answer; "error"
-  // and "off" both fall back to the plain form, with the reason shown once in the status line
+  // and "off" both fall back to the plain fields, with the reason shown once in the status line
   const llmAvailable = () => configured && (llm.status === 'ready' || llm.status === 'asleep' || llm.status === 'starting');
 
   function renderLlm() {
@@ -177,17 +279,19 @@ HUD.issues = (function () {
     const { note } = els();
     note.placeholder = llm.status === 'starting' ? 'Drafting model is starting…' : 'Describe it in a sentence — Enter drafts, Ctrl+Enter files';
     if (was && !llmAvailable() && llm.status === 'error') status(`Drafting is off: ${llm.reason}`, 'error');
+    renderCard(); // the fields stand in for the card while the model is away
   }
 
   // enter in the capture box: the note goes to the companion, the model's draft lands in the
-  // form (repo too, when routed), the note stays until the issue is filed
+  // state (repo too, when routed) and the card, the note stays until the issue is filed
   async function draft() {
     if (drafting || sending) return;
     const { note, title, body } = els();
     const text = note.value.trim();
     if (!text) { status('Type a sentence first.', 'error'); return; }
-    if (!llmAvailable()) { status('The drafting model is off — fill in the form below.', 'error'); return; }
+    if (!llmAvailable()) { status('The drafting model is off — fill in the fields below.', 'error'); return; }
     drafting = true;
+    enrichSeq++; enriching = false; // a running exploration belongs to the previous draft
     $('#gh-capture').classList.add('busy');
     status(llm.status === 'ready' ? 'Drafting…' : 'Waking the drafting model…', 'busy');
     const r = await HUD.request({ t: 'llm.draft', repo: state.repo, note: text }, 45000);
@@ -201,31 +305,66 @@ HUD.issues = (function () {
     state.labels = d.labels || [];
     state.title = title.value = d.title || '';
     state.body = body.value = d.body || '';
+    state.kind = d.kind || '';
+    state.priority = d.priority || '';
     title.dispatchEvent(new Event('input', { bubbles: true })); // autogrow to the new title
     saveSoon();
     renderChips();
     loadLabels();
     renderLabelList();
+    editOpen = false; // a fresh draft is shown as the card, even if the old one was being edited
+    enriching = !!d.enrichable;
+    renderCard();
     status(`Drafted as ${d.kind} (${d.priority}) — check it, Ctrl+Enter files`, 'ok');
+    if (d.enrichable) enrich(text, d);
+  }
+
+  // second stage, started right after a draft when the companion has a local checkout of the
+  // repo: the model explores the code and the body grows "where to look / likely cause /
+  // suggested approach". the tab stays usable: ctrl+enter files whatever is there right now,
+  // and a result that arrives after the draft moved on (filed, redrafted, repo changed) is
+  // dropped. edits made to the body meanwhile are kept: the new sections are appended to them
+  let enrichSeq = 0; // bumped whenever a result would no longer belong to what is on screen
+  async function enrich(note, d) {
+    const seq = ++enrichSeq;
+    const repo = state.repo;
+    const draftBody = d.body || '';
+    const draft = { kind: d.kind, title: d.title, body: draftBody };
+    status(`Exploring ${shortRepo(repo)} for context…`, 'busy');
+    const r = await HUD.request({ t: 'llm.enrich', repo, note, draft }, 180000);
+    if (seq !== enrichSeq || state.repo !== repo) return;
+    enriching = false;
+    if (!r) { renderCard(); status('Exploring the code took too long — the short draft stands, Ctrl+Enter files', 'error'); return; }
+    if (r.error) { renderCard(); status(`Could not explore the code: ${r.error} — the short draft stands`, 'error'); return; }
+    const { body } = els();
+    const extra = r.body.startsWith(draftBody) ? r.body.slice(draftBody.length) : '\n\n' + r.body;
+    body.value = body.value === draftBody ? r.body : body.value.replace(/\s+$/, '') + extra;
+    state.body = body.value;
+    body.dispatchEvent(new Event('input', { bubbles: true }));
+    saveSoon();
+    renderCard();
+    const n = (r.where || []).length;
+    status(`Explored the code in ${r.toolCalls} tool calls — ${n ? `${n} place${n === 1 ? '' : 's'} to look, ${r.confidence} confidence` : 'nothing definite found'}. Ctrl+Enter files`, n ? 'ok' : '');
   }
 
   // ---------------------------------------------------------------- submit
   async function submit() {
     if (sending || drafting) return;
     const { note, title, body } = els();
-    if (!state.repo) { status('Pick a repository first.', 'error'); HUD.todo.edit($('#gh-repo')); return; }
-    if (!title.value.trim()) { status('A title is required.', 'error'); HUD.todo.edit(title); return; }
+    if (!state.repo) { status('Pick a repository first.', 'error'); setEdit(true, $('#gh-repo')); return; }
+    if (!title.value.trim()) { status('A title is required.', 'error'); setEdit(true, title); return; }
     sending = true;
     $('#gh-submit').disabled = true;
     status(`Filing in ${state.repo}…`);
     const r = await HUD.request({ t: 'gh.create', repo: state.repo, labels: state.labels, title: title.value, body: body.value }, 15000);
     sending = false;
     $('#gh-submit').disabled = false;
-    // every failure path keeps the text in the form
+    // every failure path keeps the draft
     if (!r) { status('No reply — check the repo before retrying, it may have been filed.', 'error'); return; }
     if (r.error) { status(r.status === 401 ? 'GitHub rejected the token (expired?).' : r.error, 'error'); return; }
-    state.recent = [{ ...r.issue, at: Date.now() }, ...(state.recent || [])].slice(0, MAX_RECENT);
-    state.title = state.body = state.note = '';
+    state.recent = [{ ...r.issue, labels: state.labels, at: Date.now() }, ...(state.recent || [])].slice(0, MAX_RECENT);
+    enrichSeq++; enriching = false; // filed: an exploration still running has nothing to land in
+    state.title = state.body = state.note = state.kind = state.priority = '';
     state.labels = []; // labels are per issue; the repo is kept for the next one
     title.value = body.value = note.value = '';
     title.dispatchEvent(new Event('input', { bubbles: true })); // shrink the auto-grown fields
@@ -233,16 +372,31 @@ HUD.issues = (function () {
     saveSoon();
     status(`Filed ${r.issue.repo}#${r.issue.number}`, 'ok');
     renderChips();
+    editOpen = false;
+    renderCard();
     renderRecent();
     HUD.todo.edit(defaultField()); // ready for the next one in the same repo
   }
 
+  // "2m", "3h", "5d": enough to tell this session's issues from last week's
+  function ago(at) {
+    const s = Math.max(0, (Date.now() - at) / 1000);
+    if (s < 60) return 'now';
+    if (s < 3600) return `${Math.floor(s / 60)}m`;
+    if (s < 86400) return `${Math.floor(s / 3600)}h`;
+    return `${Math.floor(s / 86400)}d`;
+  }
+
+  // the last few filed issues as compact cards; clicking one opens it in the browser
   function renderRecent() {
     const list = $('#gh-recent');
     list.textContent = '';
     for (const it of state.recent || []) {
-      list.append(h('li', { class: 'gh-recent-row', title: 'Open in browser', onclick: () => HUD.send({ t: 'gh.open', url: it.url }) },
-        h('span', { class: 'ref' }, `${String(it.repo).split('/').pop()}#${it.number}`), h('span', { class: 'name' }, it.title)));
+      list.append(h('li', { class: 'gh-recent-card no-drag', title: 'Open in browser', onclick: () => HUD.send({ t: 'gh.open', url: it.url }) },
+        h('span', { class: 'ref' }, `${shortRepo(it.repo)}#${it.number}`),
+        h('span', { class: 'name' }, it.title),
+        (it.labels || []).length ? h('span', { class: 'labels' }, it.labels.map((name) => h('span', { class: 'gh-chip' }, name))) : null,
+        it.at ? h('span', { class: 'when' }, ago(it.at)) : null));
     }
   }
 
@@ -251,8 +405,10 @@ HUD.issues = (function () {
   // the key was consumed; anything else falls through to normal text editing.
   function onKey(k, el) {
     if (k.ctrl && !k.alt && k.vk === 13) { submit(); return true; }       // ctrl+enter
-    if (k.ctrl && !k.alt && !k.shift && k.vk === 76) { HUD.todo.edit($('#gh-label')); return true; } // ctrl+l
+    if (k.ctrl && !k.alt && !k.shift && k.vk === 76) { setEdit(true, $('#gh-label')); return true; } // ctrl+l
     if (k.ctrl && !k.alt && !k.shift && k.vk === 82) { loadRepos(true); return true; } // ctrl+r
+    // ctrl+e: fields <-> card. with the model off the fields are all there is, nothing to toggle
+    if (k.ctrl && !k.alt && !k.shift && k.vk === 69) { if (llmAvailable()) setEdit(!editOpen); return true; }
     // capture box: enter drafts (shift+enter still adds a line for a longer note)
     if (el && el.id === 'gh-note' && k.vk === 13 && !k.ctrl && !k.shift && !k.alt) { draft(); return true; }
     if (el && el.id === 'gh-repo' && !k.ctrl && !k.alt) {
@@ -289,17 +445,18 @@ HUD.issues = (function () {
     if (!repos && $('#gh-form').offsetParent) loadRepos();
   }
 
-  // where the keyboard lands when the tab is entered: the capture box when the model is there,
-  // else the title once a repo is remembered
-  const defaultField = () => (!configured ? null : llmAvailable() ? $('#gh-note') : $(state.repo ? '#gh-title' : '#gh-repo'));
+  // where the keyboard lands when the tab is entered: the capture box when the model is
+  // there, else (or while editing) the title once a repo is remembered
+  const defaultField = () => (!configured ? null : showFields() ? $(state.repo ? '#gh-title' : '#gh-repo') : $('#gh-note'));
 
   function applyState(s, withDraft) {
-    state = { repo: '', labels: [], title: '', body: '', note: '', recent: [], ...(s || {}) };
+    state = { repo: '', labels: [], title: '', body: '', note: '', kind: '', priority: '', recent: [], ...(s || {}) };
     if (!Array.isArray(state.labels)) state.labels = [];
-    if (typeof state.note !== 'string') state.note = '';
+    for (const k of ['note', 'kind', 'priority']) if (typeof state[k] !== 'string') state[k] = '';
     delete state.type; // pre-label-picker drafts carried a type chip
     if (withDraft) { const e = els(); e.repo.value = state.repo; e.title.value = state.title; e.body.value = state.body; e.note.value = state.note; }
     renderChips();
+    renderCard();
     renderRecent();
   }
 
@@ -307,10 +464,13 @@ HUD.issues = (function () {
     const { note, repo, label, title, body } = els();
     repo.addEventListener('input', () => { hi = 0; renderList(); });
     label.addEventListener('input', () => { hiLabel = 0; renderLabelList(); });
-    title.addEventListener('input', () => { state.title = title.value; saveSoon(); });
+    // a retyped title belongs to no classification: the badges go until the next draft. the
+    // autogrow event a draft fires on the title carries no change, so the badges survive it
+    title.addEventListener('input', () => { if (title.value !== state.title) state.kind = state.priority = ''; state.title = title.value; saveSoon(); });
     body.addEventListener('input', () => { state.body = body.value; saveSoon(); });
     note.addEventListener('input', () => { state.note = note.value; saveSoon(); });
     $('#gh-submit').addEventListener('click', submit);
+    $('#gh-done').addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); setEdit(false); });
 
     HUD.on('state', (m) => {
       configured = m.githubConfigured !== false;
@@ -321,14 +481,23 @@ HUD.issues = (function () {
       onShow();
     });
     HUD.on('llm.status', (m) => { llm = { status: m.status || 'off', reason: m.reason || '' }; renderLlm(); });
+    // each tool call of a running exploration, for the status line ("read_file src/…")
+    HUD.on('llm.enrich.progress', (m) => {
+      if (!enriching || !state.repo) return;
+      const arg = m.args?.path || m.args?.pattern || '';
+      status(`Exploring ${shortRepo(state.repo)}: ${m.tool}${arg ? ` ${arg}` : ''} (${m.calls})`, 'busy');
+    });
     // another wallpaper instance filed something: only the shared list is taken, never its draft
     HUD.on('store', (m) => { if (m.key === 'github' && m.value) { state.recent = m.value.recent || []; renderRecent(); } });
     HUD.on('disconnected', () => { repos = null; labels = null; labelsFor = ''; });
+    // the "2m" on the filed cards would otherwise freeze at the time of the last render
+    setInterval(() => { if ($('#gh-recent').offsetParent) renderRecent(); }, 60000);
     applyState(null, true);
   }
 
-  // editable fields of the tab, in tab-key order; the capture box only counts while shown
-  const fields = () => (configured ? $$('#gh-form .hud-input').filter((el) => el.id !== 'gh-note' || llmAvailable()) : []);
+  // editable fields of the tab, in tab-key order: the capture box while the model is there,
+  // the form fields while they are shown
+  const fields = () => (configured ? $$('#gh-form .hud-input').filter((el) => (el.id === 'gh-note' ? llmAvailable() : showFields())) : []);
 
   return { start, onKey, onEdit, onShow, defaultField, fields };
 })();
