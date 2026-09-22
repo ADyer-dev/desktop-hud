@@ -289,12 +289,57 @@ textarea.gh-note { border-color: rgb(var(--accent-rgb) / .35); }
 .gh-capture.busy textarea.gh-note { animation: gh-pulse 1.2s ease-in-out infinite; }
 @keyframes gh-pulse { 50% { border-color: rgb(var(--accent-rgb) / .9); } }
 #gh-submit:disabled { opacity: .4; cursor: default; }
-.gh-recent { flex: none; border-top: 1px solid var(--line); padding-top: .35em; }
+/* the draft card (issue #6): one bordered block for the read-only draft, the same block around
+   the fields while editing, so the tab keeps its shape when ctrl+e flips between them */
+.gh-card { display: flex; flex-direction: column; gap: .5em; padding: .7em .85em; border: 1px solid var(--line-strong); border-radius: 10px; background: rgb(255 255 255 / .035); cursor: default; }
+.gh-card:not(.gh-fields):hover { border-color: rgb(var(--accent-rgb) / .3); }
+.gh-card.busy { animation: gh-pulse 1.2s ease-in-out infinite; }
+.gh-card-head { display: flex; align-items: center; gap: .5em; min-height: 1.6em; }
+.gh-card-head .repo { font-family: var(--mono); font-size: .82em; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.gh-card-head .repo:hover { color: var(--text); }
+.gh-badge { font-family: var(--font-figure); font-size: .68em; letter-spacing: .08em; text-transform: uppercase; padding: .15em .5em; border-radius: 4px; background: rgb(255 255 255 / .08); color: var(--text-dim); flex: none; }
+.gh-badge[data-kind="bug"] { background: rgb(255 120 120 / .18); color: #ffb0b0; }
+.gh-badge[data-kind="feature"], .gh-badge[data-kind="idea"] { background: rgb(var(--accent-rgb) / .16); color: var(--text); }
+.gh-badge[data-kind="docs"], .gh-badge[data-kind="research"], .gh-badge[data-kind="question"] { background: rgb(120 160 255 / .16); color: #b9ccff; }
+.gh-badge[data-priority="P0"], .gh-badge[data-priority="P1"] { background: rgb(255 120 120 / .18); color: #ffb0b0; }
+.gh-badge[data-priority="P3"] { color: var(--text-faint); }
+.gh-card-btn { font-size: .78em; color: var(--text-dim); padding: .2em .6em; border-radius: 6px; border: 1px solid var(--line); transition: background .15s, color .15s; }
+.gh-card-btn:hover { color: var(--text); background: rgb(255 255 255 / .08); }
+.gh-card-title { font-weight: 600; color: var(--text); word-break: break-word; line-height: 1.35; cursor: text; }
+.gh-card-title.faint { color: var(--text-faint); font-weight: 400; font-style: italic; }
+.gh-card-labels { display: flex; flex-wrap: wrap; gap: .35em; cursor: pointer; }
+.gh-card-labels .gh-chip { cursor: inherit; }
+/* rendered markdown; selectable so a path or a symbol can be copied out of it */
+.gh-card-body { font-size: .9em; color: var(--text-dim); line-height: 1.45; word-break: break-word; cursor: text; user-select: text; }
+.gh-card-body p { margin: 0 0 .5em; }
+.gh-card-body p:last-child, .gh-card-body ul:last-child, .gh-card-body ol:last-child, .gh-card-body pre:last-child { margin-bottom: 0; }
+.gh-card-body .h { font-family: var(--font-label); font-size: .72em; letter-spacing: .16em; text-transform: uppercase; color: var(--text-faint); margin: .7em 0 .3em; }
+.gh-card-body .h:first-child { margin-top: 0; }
+.gh-card-body .h strong { color: inherit; font-weight: inherit; }
+.gh-card-body ul, .gh-card-body ol { margin: 0 0 .5em; padding-left: 1.2em; }
+.gh-card-body ul { list-style: disc; }
+.gh-card-body ol { list-style: decimal; }
+.gh-card-body li { margin: .15em 0; }
+.gh-card-body strong { color: var(--text); font-weight: 600; }
+.gh-card-body code, .gh-card-body pre { font-family: var(--mono); font-size: .92em; background: rgb(255 255 255 / .06); border-radius: 4px; }
+.gh-card-body code { padding: .05em .35em; }
+.gh-card-body pre { margin: 0 0 .5em; padding: .5em .7em; overflow-x: auto; white-space: pre; }
+.gh-card-foot { display: flex; align-items: center; gap: .6em; font-size: .76em; color: var(--text-faint); }
+/* the fields card fills the tab like the bare form did, so the description keeps its room */
+.gh-fields { flex: 1 0 auto; }
+.gh-fields .gh-card-foot { margin-top: .1em; }
+
+/* filed issues: a compact card each, newest first, under a small heading */
+.gh-recent { flex: none; display: flex; flex-direction: column; gap: .4em; padding-top: .3em; }
 .gh-recent:empty { display: none; }
-.gh-recent-row { display: flex; gap: .6em; padding: .3em .15em; font-size: .88em; cursor: pointer; color: var(--text-dim); border-radius: 5px; }
-.gh-recent-row:hover { color: var(--text); background: rgb(255 255 255 / .04); }
-.gh-recent-row .ref { font-family: var(--mono); font-size: .92em; color: var(--text-faint); white-space: nowrap; }
-.gh-recent-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gh-recent::before { content: "Recently filed"; font-family: var(--font-label); font-size: .62em; letter-spacing: .18em; text-transform: uppercase; color: var(--text-faint); padding: .2em 0; }
+.gh-recent-card { display: flex; flex-wrap: wrap; align-items: center; gap: .3em .6em; padding: .45em .7em; font-size: .88em; cursor: pointer; color: var(--text-dim); border: 1px solid var(--line); border-radius: 8px; background: rgb(255 255 255 / .025); transition: border-color .15s, color .15s, background .15s; }
+.gh-recent-card:hover { color: var(--text); border-color: rgb(var(--accent-rgb) / .3); background: rgb(255 255 255 / .05); }
+.gh-recent-card .ref { font-family: var(--mono); font-size: .92em; color: var(--text-faint); white-space: nowrap; }
+.gh-recent-card .name { flex: 1 1 10em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gh-recent-card .labels { display: flex; flex-wrap: wrap; gap: .3em; }
+.gh-recent-card .labels .gh-chip { font-size: .72em; padding: .15em .5em; cursor: inherit; }
+.gh-recent-card .when { font-family: var(--font-figure); font-size: .82em; color: var(--text-faint); margin-left: auto; white-space: nowrap; }
 
 /* ---------------------------------------------------------------- notifications */
 .notif-list { overflow-y: auto; padding-top: .3em; }

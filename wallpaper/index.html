@@ -90,17 +90,23 @@
           <div class="gh-capture hidden" id="gh-capture">
             <textarea id="gh-note" class="hud-input autogrow gh-note" rows="1" placeholder="Describe it in a sentence — Enter drafts, Ctrl+Enter files" spellcheck="false"></textarea>
           </div>
-          <div class="gh-repo">
-            <input id="gh-repo" class="hud-input" placeholder="Repository — type to filter, ↑↓ Enter" spellcheck="false">
-            <ul class="gh-repo-list hidden" id="gh-repo-list"></ul>
+          <!-- the draft as a card: repo, kind, priority, title, labels, rendered body (issues.js renderCard) -->
+          <div class="gh-card hidden" id="gh-card"></div>
+          <!-- the same draft as fields: the tab while the model is off, otherwise only behind edit (ctrl+e) -->
+          <div class="gh-card gh-fields hidden" id="gh-fields">
+            <div class="gh-repo">
+              <input id="gh-repo" class="hud-input" placeholder="Repository — type to filter, ↑↓ Enter" spellcheck="false">
+              <ul class="gh-repo-list hidden" id="gh-repo-list"></ul>
+            </div>
+            <div class="gh-labels">
+              <span class="gh-chips" id="gh-chips"></span>
+              <input id="gh-label" class="hud-input" placeholder="Labels — type to filter, ↑↓ Enter toggles" spellcheck="false">
+              <ul class="gh-repo-list hidden" id="gh-label-list"></ul>
+            </div>
+            <textarea id="gh-title" class="hud-input autogrow" rows="1" data-single placeholder="Issue title" spellcheck="false"></textarea>
+            <textarea id="gh-body" class="hud-input gh-body" placeholder="Description (markdown)" spellcheck="false"></textarea>
+            <div class="gh-card-foot">Ctrl+Enter files<span class="spacer"></span><button type="button" class="gh-card-btn no-drag hidden" id="gh-done" title="Back to the card (Ctrl+E)">Done</button></div>
           </div>
-          <div class="gh-labels">
-            <span class="gh-chips" id="gh-chips"></span>
-            <input id="gh-label" class="hud-input" placeholder="Labels — type to filter, ↑↓ Enter toggles" spellcheck="false">
-            <ul class="gh-repo-list hidden" id="gh-label-list"></ul>
-          </div>
-          <textarea id="gh-title" class="hud-input autogrow" rows="1" data-single placeholder="Issue title" spellcheck="false"></textarea>
-          <textarea id="gh-body" class="hud-input gh-body" placeholder="Description (markdown)" spellcheck="false"></textarea>
           <div class="gh-status" id="gh-status"></div>
         </div>
         <ul class="gh-recent" id="gh-recent"></ul>

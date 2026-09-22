@@ -7,7 +7,7 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 export const DATA_DIR = path.join(ROOT, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
-const DEFAULTS = {
+export const DEFAULTS = {
   port: 17865,
   token: '',
   terminal: {
@@ -48,6 +48,10 @@ const DEFAULTS = {
     // "owner/repo": one-line description. when the capture box is used with no repo picked,
     // the drafting model routes the note to one of these. empty = no routing, pick a repo first.
     repoHints: {},
+    // folders scanned (3 levels deep) for local checkouts of those repos, matched by their origin
+    // remote. a repo with a checkout gets its draft enriched from the code (llm.enrich); one
+    // without is drafted from the note alone. default: the folder that holds desktop-hud.
+    repoRoots: [path.resolve(ROOT, '..', '..')],
   },
   llm: {
     // local model that turns a one-line note into an issue draft (issues tab capture box).
@@ -59,7 +63,37 @@ const DEFAULTS = {
     port: 17866,
     sleepSeconds: 300, // idle seconds before llama-server unloads the model (frees vram, ~1.6 s to wake)
     gpuLayers: 99,     // 0 = cpu only (about 4 s per draft instead of 0.5 s)
+    // prompt window. the model itself takes 262k; routing across 12 hinted repos with their live
+    // label lists measured 1.4k tokens, plus the 500-token reply, so 4096 leaves room for ~30
+    // repos. 8192 cost 130 mib of vram for nothing
     contextTokens: 4096,
+    // decoding. the qwen3.5 model card's "instruct mode, general tasks" recipe is temperature 0.7,
+    // top_p 0.8, top_k 20, min_p 0, presence_penalty 1.5; on the fixtures that recipe scored 23/30
+    // exact against 25/30 for greedy (temperature 0), so temperature stays 0: a classification
+    // task wants the argmax, and greedy is reproducible. the rest of the recipe is kept as given.
+    // the presence penalty is the card's guard against endless repetition; it does not touch the
+    // labels (measured identical) and only shapes the title and body text. seed: fixed integer for
+    // reproducible drafts (the bench sets one), omit for a random seed per draft. (docs/research/)
+    sampling: { temperature: 0, topP: 0.8, topK: 20, minP: 0, presencePenalty: 1.5, repeatPenalty: 1.0 },
+    // second stage: explore the repo's local checkout (github.repoRoots) with read-only tools
+    // and rewrite the draft body with where to look, the likely cause and an approach. runs
+    // after the classifier's instant draft; the form is usable throughout. off, or no checkout
+    // for the repo, leaves the short draft as it is.
+    enrich: {
+      enabled: true,
+      // the exploring model. empty = the same server (and gguf) as `model` above, which is the
+      // shipped setup: on the enrichment fixtures the 4B found the right file in 13 of 13
+      // notes at 13 s median; Qwen3.5-9B tied it on grounding at 18 s and Qwen3-Coder-30B-A3B
+      // with 36 of 48 expert layers in ram took 63 s for no better text (docs/research/). a
+      // different gguf here starts a second llama-server on `port` with its own idle unload
+      model: '',
+      port: 17867,
+      gpuLayers: 99,
+      cpuMoeLayers: 0,    // moe models bigger than vram: expert weights of the first N layers in ram
+      contextTokens: 32768, // prompt + repo map (up to ~6k tokens) + tool turns; enrich.js stops exploring at ~70% of it
+      maxTurns: 8,          // tool-calling turns before the model must answer
+      sampling: { temperature: 0, topP: 0.8, topK: 20, minP: 0, presencePenalty: 0, repeatPenalty: 1.0 },
+    },
   },
 };
 

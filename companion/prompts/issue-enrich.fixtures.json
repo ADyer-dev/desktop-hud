@@ -1,0 +1,31 @@
+{
+  "_": "notes against real local checkouts for tools/issue-enrich-bench.mjs. expect = repo-relative paths, any one of which a grounded answer should cite (a judgement of where the code for the note lives, not the only acceptable answer). kind/title stand in for the classifier's draft.",
+  "cases": [
+    { "repo": "ADyer-dev/desktop-hud", "kind": "bug", "in": "issues tab: ctrl+enter files the issue twice when the companion is slow to answer",
+      "expect": ["wallpaper/js/issues.js"] },
+    { "repo": "ADyer-dev/desktop-hud", "kind": "bug", "in": "companion crashes on start when the calendar ics url times out",
+      "expect": ["companion/src/calendar.js"] },
+    { "repo": "ADyer-dev/desktop-hud", "kind": "bug", "in": "install.ps1 syncs the wallpaper files but wallpaper engine keeps showing the old page until i reapply the wallpaper by hand",
+      "expect": ["install.ps1"] },
+    { "repo": "ADyer-dev/desktop-hud", "kind": "bug", "in": "the capture box says the drafting model is starting forever when llama-server dies while loading the model",
+      "expect": ["companion/src/llm.js", "wallpaper/js/issues.js"] },
+    { "repo": "ADyer-dev/desktop-hud", "kind": "bug", "in": "media keys in the hud do nothing when spotify is not the most recent media session",
+      "expect": ["companion/helper/HudHelper.cs", "companion/src/helper.js"] },
+    { "repo": "ADyer-dev/desktop-hud", "kind": "feature", "in": "let the terminal widget open a new tab in the folder of the current tab instead of the configured cwd",
+      "expect": ["companion/src/terminals.js", "wallpaper/js/terminal.js"] },
+    { "repo": "ADyer-dev/sts2-spire-qol", "kind": "bug", "in": "the spire qol settings button shows up twice in the pause menu after closing and reopening it",
+      "expect": ["src/Core/InRunConfig/PauseMenuConfigButtonPatch.cs"] },
+    { "repo": "ADyer-dev/sts2-spire-qol", "kind": "bug", "in": "end turn reminder fires when the only card left in hand is unplayable",
+      "expect": ["src/Features/EndTurnReminders/EndTurnChecks.cs", "src/Features/EndTurnReminders/EndTurnRemindersFeature.cs", "src/Features/EndTurnReminders/EndTurnConfirmPatch.cs"] },
+    { "repo": "ADyer-dev/sts2-spire-qol", "kind": "bug", "in": "stat tracking counts block from barricade twice at the start of the next turn",
+      "expect": ["src/Features/StatTracking/BarricadeBlockPatch.cs", "src/Features/StatTracking/BlockGainSinkPatch.cs"] },
+    { "repo": "ADyer-dev/sts2-draw-the-spire", "kind": "bug", "in": "the colour i pick in the map toolbar colour picker is forgotten when the next room loads",
+      "expect": ["src/Patches/MapToolbarColorPickerPatch.cs", "src/Ui/NDrawingColorPicker.cs", "src/Drawing/DrawingPalette.cs", "src/ModConfig.cs"] },
+    { "repo": "ADyer-dev/sts2-draw-the-spire", "kind": "bug", "in": "my co-op partner's drawings show up in my colour instead of theirs",
+      "expect": ["src/Networking/DrawingColorMessage.cs", "src/Patches/DrawingMessageRoutingPatch.cs", "src/Patches/LineColorPatch.cs"] },
+    { "repo": "ADyer-dev/sts2-draw-the-spire", "kind": "feature", "in": "add a hotkey that clears the whole combat canvas",
+      "expect": ["src/Drawing/CombatCanvas.cs", "src/Drawing/NCombatDrawingInput.cs", "src/Ui/NCombatDrawingToolbar.cs"] },
+    { "repo": "ADyer-dev/claude-code-config", "kind": "bug", "in": "the friction nudge hook nags on every prompt instead of once per session",
+      "expect": ["hooks/friction-nudge.sh", "hooks/friction-nudge.py"] }
+  ]
+}
