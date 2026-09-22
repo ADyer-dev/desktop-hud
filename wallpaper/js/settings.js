@@ -6,7 +6,11 @@
  * no way to reach a property at all. This panel lists the same properties, from the schema
  * below, and stores what you change as overrides (HUD.settings in core.js): they win over we's
  * panel and live in the companion store, so the look is the same either way and survives
- * reloads. A per-row ↺ drops one override back to whatever we or project.json says.
+ * reloads. A per-row ↺ drops one override back to whatever we or project.json says, and an
+ * edit in we's own panel while the wallpaper runs drops it too (last edit wins, see core.js).
+ *
+ * Opened from the grey cog widget (#w-settings, movable like any widget) or the dock button;
+ * either one toggles it.
  *
  * SCHEMA mirrors project.json's `properties` (same keys, labels, ranges, options, defaults);
  * companion/tools/check-props.mjs fails when the two disagree.
@@ -22,6 +26,10 @@ HUD.settingsPanel = (function () {
     { key: 'theme_earring', text: 'Theme: earring', type: 'bool', value: true, when: ['use_theme', true] },
     { key: 'theme_motion', text: 'Theme: motion', type: 'bool', value: true, when: ['use_theme', true] },
     { key: 'theme_audio', text: 'Theme: sound responsive', type: 'bool', value: true, when: ['use_theme', true] },
+    // how hard a beat hits the glitch/pulse (100 = as detected); scene.js scales HUD.audio by it
+    { key: 'theme_audio_gain', text: 'Theme: audio sensitivity (%)', type: 'slider', min: 25, max: 200, value: 100, when: ['use_theme', true], unit: '%' },
+    // background parallax toward the cursor; 0 (default) keeps the scene still, as it always was
+    { key: 'theme_mouse', text: 'Theme: mouse response (%)', type: 'slider', min: 0, max: 100, value: 0, when: ['use_theme', true], unit: '%' },
     { key: 'theme_glitch', text: 'Theme: glitch intensity (%)', type: 'slider', min: 0, max: 100, value: 25, when: ['use_theme', true], unit: '%', test: true },
     { key: 'theme_brightness', text: 'Theme: background brightness', type: 'slider', min: 40, max: 120, value: 100, when: ['use_theme', true], unit: '%' },
     { key: 'background_image', text: 'Background image', type: 'file', fileType: 'image', value: '', when: ['use_theme', false] },
@@ -171,7 +179,7 @@ HUD.settingsPanel = (function () {
     lockBtn.addEventListener('click', () => setLockScreen(lockBtn));
     status = h('div', { class: 'settings-status hidden' });
     const body = h('div', { class: 'win-body settings-body' },
-      h('p', { class: 'settings-note' }, 'Changes apply at once and are saved in the companion. They override the Wallpaper Engine properties panel; ', h('span', { class: 'settings-mark' }, '\u25CF'), ' marks an override, \u21BA drops it.'));
+      h('p', { class: 'settings-note' }, 'Changes apply at once and are saved in the companion. They override the Wallpaper Engine properties panel until you next change that property there; ', h('span', { class: 'settings-mark' }, '\u25CF'), ' marks an override, \u21BA drops it.'));
     for (const s of SCHEMA) {
       if (s.group) body.append(h('h3', { class: 'settings-group' }, s.group));
       else body.append(buildRow(s));
@@ -233,7 +241,7 @@ HUD.settingsPanel = (function () {
   }
 
   function open() {
-    panel.classList.remove('hidden'); refresh(); $('#dock-settings').classList.add('active');
+    panel.classList.remove('hidden'); refresh(); setActive(true);
     if (!audioTimer) audioTimer = setInterval(refreshAudioHint, 1000);
   }
   // the path boxes save on change/blur; a relayed-key session (we) never fires those, so the
@@ -245,13 +253,29 @@ HUD.settingsPanel = (function () {
     if (HUD.input.active() === inputTarget) HUD.input.blur();
     if (audioTimer) { clearInterval(audioTimer); audioTimer = null; }
     panel.classList.add('hidden');
-    $('#dock-settings').classList.remove('active');
+    setActive(false);
   }
+  // both openers show the panel's state (null-safe: the cog markup is optional). while open, the
+  // backdrop covers the cog, and pressing it (or the cog's spot) closes the panel
+  function setActive(on) { for (const el of [$('#dock-settings'), $('#w-settings')]) el && el.classList.toggle('active', on); }
   const toggle = () => (panel.classList.contains('hidden') ? open() : close());
 
   function start() {
     build();
     $('#dock-settings').addEventListener('click', toggle);
+    // the cog is a frameless widget, so windows.js drags it from a press anywhere on it. a click
+    // still follows the mouseup of a drag; one that travelled more than a few px was a move, not
+    // a request to open. capture phase so the press is seen before windows.js handles it
+    const cog = $('#w-settings');
+    if (cog) {
+      let down = null;
+      cog.addEventListener('mousedown', (e) => { down = { x: e.clientX, y: e.clientY }; }, true);
+      cog.addEventListener('click', (e) => {
+        const moved = down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4;
+        down = null;
+        if (!moved) toggle();
+      });
+    }
     HUD.onProps(() => { if (!panel.classList.contains('hidden')) refresh(); });
   }
 
