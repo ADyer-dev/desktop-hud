@@ -62,7 +62,7 @@ HUD.settingsPanel = (function () {
   const fileLabel = (v) => String(v || '').replace(/^file:\/+/, '');
 
   const rows = {};   // key -> { el, control, readout, resetBtn, field }
-  let panel, status, editing = null, inputTarget = null;
+  let panel, status, audioHint, audioTimer = null, editing = null, inputTarget = null;
 
   function visible(field, p) { return !field.when || p[field.when[0]] === field.when[1]; }
 
@@ -175,6 +175,12 @@ HUD.settingsPanel = (function () {
     for (const s of SCHEMA) {
       if (s.group) body.append(h('h3', { class: 'settings-group' }, s.group));
       else body.append(buildRow(s));
+      // the glitch only fires on beats, so a wallpaper that never receives audio looks like a
+      // slider that does nothing. wallpaper engine sends samples only while its per-wallpaper
+      // "Audio recording" box is ticked (off by default for a freshly imported project); the
+      // panel says so instead of leaving the user to guess. hidden outside we, where no feed
+      // exists and the test button is the only way to see the effect
+      if (s.key === 'theme_glitch') body.append(audioHint = h('div', { class: 'settings-hint hidden' }));
     }
     body.append(h('div', { class: 'settings-foot' }, h('span', { class: 'settings-foot-text' }, 'Lock screen: the background as it looks now, without the widgets. Windows adds the day, date and time.'), lockBtn), status);
     panel = h('div', { id: 'settings', class: 'settings hidden', onmousedown: (e) => { if (e.target === panel) close(); } },
@@ -204,9 +210,32 @@ HUD.settingsPanel = (function () {
       r.el.classList.toggle('hidden', !visible(r.field, p));
       r.el.classList.toggle('overridden', r.field.key in o);
     }
+    refreshAudioHint();
+  }
+  // two silences look alike from the slider and mean different things. no samples for 3s: we's
+  // per-wallpaper audio recording is off (samples come ~30/s while it is on, even in silence).
+  // samples but nothing above the noise floor for 8s while now playing says a track is playing:
+  // we records the windows default output device and the music goes through another one, so
+  // the feed is a flat line (seen 2026-09-22: spotify on one output, we listening to the
+  // other). polled while the panel is open so fixing either makes the hint go away by itself
+  const HINTS = {
+    none: ['No audio is reaching the wallpaper, so the glitch never fires on its own. In Wallpaper Engine select Desktop HUD and tick ', h('b', {}, 'Audio recording'), ' in the properties pane on the right; Test previews one beat meanwhile.'],
+    flat: (app) => [`${app || 'A player'} is playing but Wallpaper Engine hears silence: it records the Windows default output device, and the music is going through another one. In Wallpaper Engine → Settings → General → Audio set `, h('b', {}, 'Audio input device'), ' to the device you listen through (or make that device the Windows default).'],
+  };
+  let hintKind = null;
+  function refreshAudioHint() {
+    const p = HUD.props, a = HUD.audio, now = performance.now();
+    const wants = HUD.inWallpaperEngine() && p.use_theme !== false && p.theme_audio !== false;
+    const kind = !wants ? null : now - a.lastAt > 3000 ? 'none' : (HUD.media.isPlaying() && now - a.lastLoudAt > 8000) ? 'flat' : null;
+    audioHint.classList.toggle('hidden', !kind);
+    if (kind && kind !== hintKind) audioHint.replaceChildren(...(kind === 'flat' ? HINTS.flat(HUD.media.app()) : HINTS.none));
+    hintKind = kind;
   }
 
-  function open() { panel.classList.remove('hidden'); refresh(); $('#dock-settings').classList.add('active'); }
+  function open() {
+    panel.classList.remove('hidden'); refresh(); $('#dock-settings').classList.add('active');
+    if (!audioTimer) audioTimer = setInterval(refreshAudioHint, 1000);
+  }
   // the path boxes save on change/blur; a relayed-key session (we) never fires those, so the
   // panel commits them itself whenever the keyboard leaves
   function commitPaths() { for (const r of Object.values(rows)) r.commit && r.commit(); }
@@ -214,6 +243,7 @@ HUD.settingsPanel = (function () {
   function close() {
     if (editing) { commitPaths(); editing = null; }
     if (HUD.input.active() === inputTarget) HUD.input.blur();
+    if (audioTimer) { clearInterval(audioTimer); audioTimer = null; }
     panel.classList.add('hidden');
     $('#dock-settings').classList.remove('active');
   }
