@@ -17,10 +17,19 @@
  *
  * keyboard-first throughout: type to filter, ↑↓ enter, tab between fields, ctrl+l jumps to
  * the labels, ctrl+e toggles the fields, ctrl+enter files from anywhere in the tab.
+ *
+ * under the card, "recently filed" lists the newest three issues filed from here that are
+ * still open: the companion is asked for their state (gh.states) and closed ones drop off,
+ * so what has been dealt with is off the radar unless looked up on github itself.
  */
 HUD.issues = (function () {
   const { $, $$, h } = HUD;
-  const MAX_RECENT = 3;   // recently filed cards kept and shown
+  const MAX_RECENT = 3;   // recently filed cards shown: the newest still open
+  // recently filed issues remembered in the store. more than are shown, so when one of the
+  // three on screen gets closed the next older open one takes its place instead of a gap
+  const MAX_KEPT = 10;
+  const PRUNE_MS = 5 * 60000;   // how often the shown list is checked against github
+  const PRUNE_MIN_GAP_MS = 60000; // a check the tab being looked at again may trigger, at most
   const MAX_SHOWN = 50;   // list rows rendered at once; typing narrows the rest
   const MAX_FIT = 0.7;    // the auto-sized widget stops at this share of the screen and scrolls
   let repos = null;       // [{ repo, private }] once loaded
@@ -369,7 +378,7 @@ HUD.issues = (function () {
     // every failure path keeps the draft
     if (!r) { status('No reply — check the repo before retrying, it may have been filed.', 'error'); return; }
     if (r.error) { status(r.status === 401 ? 'GitHub rejected the token (expired?).' : r.error, 'error'); return; }
-    state.recent = [{ ...r.issue, labels: state.labels, at: Date.now() }, ...(state.recent || [])].slice(0, MAX_RECENT);
+    state.recent = [{ ...r.issue, labels: state.labels, at: Date.now() }, ...(state.recent || [])].slice(0, MAX_KEPT);
     enrichSeq++; enriching = false; // filed: an exploration still running has nothing to land in
     state.title = state.body = state.note = state.kind = state.priority = '';
     state.labels = []; // labels are per issue; the repo is kept for the next one
@@ -394,17 +403,47 @@ HUD.issues = (function () {
     return `${Math.floor(s / 86400)}d`;
   }
 
-  // the last few filed issues as compact cards; clicking one opens it in the browser
+  // the newest few filed issues that are still open, as compact cards; clicking one opens it
+  // in the browser. only the shown ones matter here: the store keeps up to MAX_KEPT
   function renderRecent() {
     const list = $('#gh-recent');
     list.textContent = '';
-    // slice too: a store written before the limit dropped can still hold more
     for (const it of (state.recent || []).slice(0, MAX_RECENT)) {
       list.append(h('li', { class: 'gh-recent-card no-drag', title: 'Open in browser', onclick: () => HUD.send({ t: 'gh.open', url: it.url }) },
         h('span', { class: 'ref' }, `${shortRepo(it.repo)}#${it.number}`),
         h('span', { class: 'name' }, it.title),
         (it.labels || []).length ? h('span', { class: 'labels' }, it.labels.map((name) => h('span', { class: 'gh-chip' }, name))) : null,
         it.at ? h('span', { class: 'when' }, ago(it.at)) : null));
+    }
+  }
+
+  // an issue that was dealt with on github leaves the list: what has been addressed should
+  // not stay on the radar. the companion looks up every remembered issue (gh.states) and the
+  // closed or gone ones are dropped from the store, so every wallpaper instance loses them.
+  // anything the lookup could not settle (offline, expired token, repo no longer allowed) is
+  // left alone; a stale card beats a vanished one. run at connect, when the tab is looked at
+  // (at most once a minute) and on a timer while the list is on screen. `force` skips the gap
+  let pruning = false, prunedAt = 0;
+  const issueKey = (it) => `${it.repo}#${it.number}`;
+  async function pruneResolved(force) {
+    if (pruning || !HUD.isConnected() || !configured || !(state.recent || []).length) return;
+    if (!force && Date.now() - prunedAt < PRUNE_MIN_GAP_MS) return;
+    pruning = true;
+    prunedAt = Date.now();
+    try {
+      const issues = state.recent.map(({ repo, number }) => ({ repo, number }));
+      const r = await HUD.request({ t: 'gh.states', issues }, 15000);
+      if (!r || r.error || !Array.isArray(r.states)) return; // the widget shows no error: nothing was asked for
+      const done = new Set(r.states.filter((s) => s.state !== 'open').map(issueKey));
+      if (!done.size) return;
+      // filter the list as it is now, not as it was sent: an issue filed meanwhile stays
+      const kept = (state.recent || []).filter((it) => !done.has(issueKey(it)));
+      if (kept.length === (state.recent || []).length) return;
+      state.recent = kept;
+      saveSoon();
+      renderRecent();
+    } finally {
+      pruning = false;
     }
   }
 
@@ -492,6 +531,8 @@ HUD.issues = (function () {
     $('#gh-submit').disabled = !configured || sending;
     renderLlm();
     if (!repos && $('#gh-form').offsetParent) loadRepos();
+    // the recently filed list is looked at again: drop what got closed since
+    if ($('#gh-recent').offsetParent) pruneResolved(false);
   }
 
   // where the keyboard lands when the tab is entered: the capture box when the model is
@@ -548,6 +589,10 @@ HUD.issues = (function () {
       const typing = title.value || body.value || note.value;
       applyState(typing ? { ...m.github, title: title.value, body: body.value, note: note.value } : m.github, !typing);
       onShow();
+      // (re)connected: the list may have been closed against while the companion was away.
+      // onShow only asks when the list is on screen; this asks regardless so the tab is
+      // already right when it is next opened
+      pruneResolved(true);
     });
     HUD.on('llm.status', (m) => { llm = { status: m.status || 'off', reason: m.reason || '' }; renderLlm(); });
     // each tool call of a running exploration, for the status line ("read_file src/…")
@@ -562,6 +607,9 @@ HUD.issues = (function () {
     HUD.on('voice', onVoice);
     // the "2m" on the filed cards would otherwise freeze at the time of the last render
     setInterval(() => { if ($('#gh-recent').offsetParent) renderRecent(); }, 60000);
+    // and every few minutes the cards on screen are checked against github, so an issue
+    // closed while the tab sat open goes away on its own
+    setInterval(() => { if ($('#gh-recent').offsetParent) pruneResolved(true); }, PRUNE_MS);
     // refit on anything that can change the tab's height: the card and recent list re-rendering,
     // parts shown or hidden (class), fields auto-growing (style), status text, the tab itself
     // being shown or hidden. fit() mutates nothing in here, so it cannot retrigger itself
