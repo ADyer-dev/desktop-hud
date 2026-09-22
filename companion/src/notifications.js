@@ -62,6 +62,11 @@ const BLOCKED_SCHEMES = new Set(['file', 'shell', 'javascript', 'vbscript', 'dat
 // the toast's own deep link, when it has one: <toast activationType="protocol" launch="slack://…">.
 // this is exactly what windows would open if the toast itself were clicked. toasts that activate
 // through the app's com server instead (no protocol) return '' and fall back to opening the app.
+// discord is the notable one (issue #32): its toast xml is title, body and an avatar with no
+// launch attribute at all, and a click reaches discord through electron's in-process toast
+// activator with empty arguments. the toast-to-channel map lives only inside discord's own
+// process, so nothing windows stores can name the channel or message; bringing discord up is
+// all that can be done from outside, and the widget says so in the row's tooltip (deep: false).
 function protocolLaunch(buf) {
   const tag = /<toast\b[^>]*>/i.exec(Buffer.from(buf).toString('utf8'))?.[0] || '';
   if (!/\bactivationType\s*=\s*"protocol"/i.test(tag)) return '';
@@ -124,10 +129,13 @@ export class Notifications extends EventEmitter {
       const id = String(r.id);
       live.add(id);
       if (this.seen.has(id)) continue; // a toast's content never changes under the same id
+      // deep: whether opening it reaches the conversation itself (a protocol link) or only the
+      // app; the link itself stays here. the wallpaper words the row's tooltip from it
+      const launch = protocolLaunch(r.payload);
       this.seen.set(id, {
-        item: { id, app: appName(r.app), time: Number(r.time), ...parsePayload(r.payload) },
+        item: { id, app: appName(r.app), time: Number(r.time), deep: !!launch, ...parsePayload(r.payload) },
         aumid: String(r.app),
-        launch: protocolLaunch(r.payload),
+        launch,
       });
     }
     // withdrawn toasts are kept for retainHours (0 = mirror windows exactly, the old behaviour)
