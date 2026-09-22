@@ -56,11 +56,18 @@
       </div>
     </section>
 
-    <section class="win" data-win="notifications" id="w-notifications" data-minw="260" data-minh="160">
+    <!-- starts collapsed to a small grey bell (notifications.js restores the saved state); the bell
+         sits in the panel's top-right corner, a dot on it means unseen notifications -->
+    <section class="win collapsed" data-win="notifications" id="w-notifications" data-minw="260" data-minh="160">
+      <button class="hud-icon win-collapsed-icon drag-handle" id="notif-icon" title="Notifications">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z M10 20.5a2 2 0 0 0 4 0" /></svg>
+        <span class="hud-icon-dot"></span>
+      </button>
       <header class="win-bar">
         <span class="win-title">Notifications</span><span class="count" id="notif-count"></span>
         <span class="spacer"></span>
         <button class="bar-btn" id="notif-clear">Clear</button>
+        <button class="bar-btn icon" id="notif-collapse" title="Collapse to icon">&#x2212;</button>
       </header>
       <ul class="win-body notif-list" id="notif-list"></ul>
     </section>
