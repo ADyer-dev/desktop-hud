@@ -180,24 +180,26 @@ sessions is fine; that is the only flag that stops it.
 
 ### GitHub issues
 
-The **Issues** tab files an issue into one of your repos: type to filter the repo list
-(↑↓, Enter), then the labels field offers that repo's own labels the same way (↑↓, Enter
-toggles, Backspace removes the last one; Ctrl+L jumps there), Enter in the title moves to
-the description, **Ctrl+Enter** files it, Ctrl+R reloads the repo and label lists. The draft
-is saved as you type and a failed request never clears it; filed issues are listed
-underneath (click to open).
-
-**Capture box.** With the local drafting model installed (see below) the tab starts with one
-extra field: describe the thing in a sentence ("the parallax jitters when Spotify changes
-track", "mod idea: relic that refunds a card play on kill"), press **Enter**, and the model
-fills in title, description and labels below for a glance; **Ctrl+Enter** files it. It picks
-only from the repo's own labels: the companion maps the kind of issue to `bug`,
-`feature`/`enhancement`, `mod-idea`, `documentation`, `testing`, `question` or `research`,
-adds an area label only when the note names the area, and a `priority:high/low` label only
-in repos that define them. With no repo picked it routes the note to one of the repos
-listed in `github.repoHints`. The draft is a form fill: edit anything before filing, and the
-form stays fully manual whenever the model is off. About 0.5 s per draft on the GPU, 2 s
+The **Issues** tab files an issue into one of your repos. With the local drafting model
+installed (see below) it is a capture box and a card: describe the thing in a sentence
+("the parallax jitters when Spotify changes track", "mod idea: relic that refunds a card play
+on kill"), press **Enter**, and the draft appears as a card underneath: repo, kind and
+priority, title, the repo's labels, and the description rendered; glance, **Ctrl+Enter**
+files it. The model picks only from the repo's own labels: the companion maps the kind of
+issue to `bug`, `feature`/`enhancement`, `mod-idea`, `documentation`, `testing`, `question`
+or `research`, adds an area label only when the note names the area, and a
+`priority:high/low` label only in repos that define them. With no repo picked it routes the
+note to one of the repos listed in `github.repoHints`. About 0.5 s per draft on the GPU, 2 s
 when the model has to wake up, 4 s on the CPU. Everything stays on this machine.
+
+**Editing.** The fields behind the card (repo, labels, title, description) open with
+**Ctrl+E**, the card's Edit button, or a click on the part of the card to change; Ctrl+E
+(or Done) shows the card again. In the fields: type to filter the repo list (↑↓, Enter),
+the labels field offers that repo's own labels the same way (↑↓, Enter toggles, Backspace
+removes the last one; Ctrl+L jumps there), Enter in the title moves to the description,
+Ctrl+R reloads the repo and label lists. With the model off the fields are the tab, as
+they are the only way to write an issue then. The draft is saved as you type and a failed
+request never clears it; filed issues are listed underneath as cards (click to open).
 
 Create a **fine-grained token** (GitHub → Settings → Developer settings): repository access
 *All repositories* (or *Only select repositories* for the ones you file into), permission
@@ -241,18 +243,71 @@ of 3.1 GB, so a game gets it back) and reloads it on the next draft. Config, all
     "enabled": true,
     "model": "models/Qwen3.5-4B-Q4_K_M.gguf",
     "sleepSeconds": 300,
-    "gpuLayers": 99
+    "gpuLayers": 99,
+    "sampling": { "temperature": 0, "topP": 0.8, "topK": 20, "minP": 0, "presencePenalty": 1.5 }
   }
 }
 ```
 
-`gpuLayers: 0` keeps the model off the GPU entirely (about 4 s per draft). Any GGUF works in
-`model`; the prompt is `companion/prompts/issue-draft.system.md` and
-`node companion/tools/issue-draft-bench.mjs <model.gguf>` scores a model or prompt
-change against the fixture set (the shipped pair gets 24/30 exact label sets; how the choice
-was made is in `docs/research/`). Voice input is not part of this: Windows voice typing
+`gpuLayers: 0` keeps the model off the GPU entirely (about 4 s per draft). `sampling` is the
+[Qwen3.5 model card's](https://huggingface.co/Qwen/Qwen3.5-4B) instruct-mode recipe with the
+temperature at 0: the card's 0.7 scored two fewer exact label sets on the fixtures, and greedy
+drafts repeat. Thinking is off through the template's `enable_thinking` switch, the only one
+the card supports. Any GGUF works in `model` (Unsloth's UD-Q4_K_XL measured the same exact
+count as Q4_K_M for 160 MiB more VRAM); the prompt is
+`companion/prompts/issue-draft.system.md` and
+`node companion/tools/issue-draft-bench.mjs <model.gguf> [--sampling '{"temperature":0.7}']`
+scores a model, prompt or sampling change against the fixture set (the shipped setup gets
+25/30 exact label sets; how the choice was made is in `docs/research/`). Voice input is not part of this: Windows voice typing
 (Win+H) cannot type into a wallpaper, so that is a separate follow-up with local
 speech-to-text.
+
+### Code-grounded drafts
+
+The short draft is what the note says; the second stage is what the code says. When the
+repo you are filing into has a local checkout, the same model then explores it with four
+read-only tools (search over tracked files with `git grep`, read a file range, list a
+folder, recent commits for a file), seeded with a map of the repo: every tracked file plus
+the top-level symbols of each source file and the first sentence of its doc comment. After
+a handful of calls it answers through a JSON grammar and the body grows three sections:
+**where to look** (files and functions, each with a line on why), **likely cause** with the
+model's own confidence, and **suggested approach**. Every cited path is checked against
+the checkout's tracked files before it reaches the form, so nothing it did not see gets
+cited. The status line shows each tool call while it runs, about 15 s in all; the form is
+usable throughout, Ctrl+Enter files whatever is on screen, and edits you make meanwhile
+are kept, with the new sections appended. Filing, redrafting or changing repo drops a
+result that arrives late.
+
+Checkouts are found by scanning `github.repoRoots` (default: the folder that holds
+`desktop-hud`) three levels deep for `.git` folders and matching each origin remote to the
+repo name, so nested workspaces work. The model sees git-tracked text files only: anything
+ignored (`config.json`, `.env`, `local.props`) is invisible even when asked for by name,
+paths cannot leave the checkout, and no tool writes or runs anything. Config, all optional:
+
+```json
+{
+  "github": { "repoRoots": ["C:\\Users\\you\\code"] },
+  "llm": {
+    "enrich": { "enabled": true, "model": "", "maxTurns": 8, "contextTokens": 32768 }
+  }
+}
+```
+
+`enrich.model` empty means the classifier's own server, started with the larger window
+(about 4 GB of VRAM while awake instead of 3). A different GGUF there runs on its own
+`llama-server`; `cpuMoeLayers` keeps that many layers' expert weights in system RAM for a
+mixture-of-experts model bigger than the card. That path was measured and rejected for the
+default: on the 13 enrichment fixtures (`companion/prompts/issue-enrich.fixtures.json`,
+real notes against real checkouts) the 4B found the expected file in all 13 and took 13 s per
+note; Qwen3.5-9B found 13 at 18 s with no better text; Qwen3-Coder-30B-A3B with 36 of 48
+expert layers in RAM found 13 at 63 s and was wrong more often about what it read. What
+matters is the context the model gets, not its size. The prompt is
+`companion/prompts/issue-enrich.system.md`,
+`node companion/tools/repo-map.mjs <owner/repo>` prints exactly what the model sees of a
+checkout, and `node companion/tools/issue-enrich-bench.mjs <model.gguf>` scores a model
+or prompt change and writes every enriched body to `companion/data/bench/` for reading.
+The model's causes are leads to check, not diagnoses: it reads the guard it is looking at
+correctly most of the time, and the confidence it reports is worth reading.
 
 ## Other config (`companion/config.json`)
 
