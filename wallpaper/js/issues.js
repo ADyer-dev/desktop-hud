@@ -33,11 +33,17 @@ HUD.issues = (function () {
   let editOpen = false;   // fields shown instead of the card (only meaningful with the model on)
   let hi = 0, hiLabel = 0; // highlighted rows in the repo / label lists
   let saveTimer = null;
+  let statusTimer = null;  // clears a transient status line (the "filed" notice)
+  const FILED_NOTICE_MS = 5000; // the filed issue stays listed under recently filed anyway
 
   const els = () => ({ note: $('#gh-note'), repo: $('#gh-repo'), list: $('#gh-repo-list'), label: $('#gh-label'), labelList: $('#gh-label-list'), title: $('#gh-title'), body: $('#gh-body') });
   const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => HUD.send({ t: 'store.set', key: 'github', value: state }), 400); };
 
-  function status(text, kind) {
+  // ttl (ms) makes the line transient: it clears itself unless a newer status replaced it.
+  // any call cancels a pending clear, so an error shown meanwhile is never wiped early
+  function status(text, kind, ttl) {
+    clearTimeout(statusTimer);
+    statusTimer = ttl ? setTimeout(() => status(''), ttl) : null;
     const el = $('#gh-status');
     el.textContent = text || '';
     el.className = 'gh-status' + (kind ? ' ' + kind : '');
@@ -370,7 +376,7 @@ HUD.issues = (function () {
     title.dispatchEvent(new Event('input', { bubbles: true })); // shrink the auto-grown fields
     note.dispatchEvent(new Event('input', { bubbles: true }));
     saveSoon();
-    status(`Filed ${r.issue.repo}#${r.issue.number}`, 'ok');
+    status(`Filed ${r.issue.repo}#${r.issue.number}`, 'ok', FILED_NOTICE_MS);
     renderChips();
     editOpen = false;
     renderCard();
