@@ -416,6 +416,9 @@ HUD.issues = (function () {
     if (k.ctrl && !k.alt && !k.shift && k.vk === 82) { loadRepos(true); return true; } // ctrl+r
     // ctrl+e: fields <-> card. with the model off the fields are all there is, nothing to toggle
     if (k.ctrl && !k.alt && !k.shift && k.vk === 69) { if (llmAvailable()) setEdit(!editOpen); return true; }
+    // pgup/pgdn page the tab (card, fields and recently filed). relayed keys never reach the
+    // browser's own scrolling, and on the native path a focused field would only move its caret
+    if ((k.vk === 33 || k.vk === 34) && !k.ctrl && !k.alt && !k.shift) { page(k.vk === 33 ? -1 : 1); return true; }
     // capture box: enter drafts (shift+enter still adds a line for a longer note)
     if (el && el.id === 'gh-note' && k.vk === 13 && !k.ctrl && !k.shift && !k.alt) { draft(); return true; }
     if (el && el.id === 'gh-repo' && !k.ctrl && !k.alt) {
@@ -434,6 +437,13 @@ HUD.issues = (function () {
     // single-line title: enter moves on to the description instead of adding a newline
     if (el && el.id === 'gh-title' && k.vk === 13 && !k.ctrl) { HUD.todo.edit($('#gh-body')); return true; }
     return false;
+  }
+
+  // one screen of the tab's scroll box, less a line so the reader keeps their place
+  function page(dir) {
+    const box = $('#gh-form').closest('.tab-body');
+    const line = parseFloat(getComputedStyle(box).fontSize) * 1.5 || 20;
+    box.scrollTop += dir * Math.max(line, box.clientHeight - line);
   }
 
   // the field todo.js is now editing (or null): drives the pickers' visibility
