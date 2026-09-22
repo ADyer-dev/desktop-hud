@@ -89,6 +89,46 @@ What the misses look like (Qwen3.5-4B, split): "screen reader can't read the tod
 These are judgment calls the glance-before-filing step is for. No output ever contained a label outside
 the repo's list (the grammar makes that impossible) and no body invented steps, versions or environments.
 
+### 2b. Model card pass (2026-09-21, after merge)
+
+The [Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B) and
+[unsloth/Qwen3.5-4B-GGUF](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF) cards were read against
+the shipped implementation. What they say that matters here:
+
+- Thinking is on by default and only the chat template's `enable_thinking` switch turns it off; the
+  `/think` and `/nothink` soft switches are not supported. `--reasoning off` sets exactly that
+  switch, and the per-request `chat_template_kwargs` repeats it. Already correct; comments now say why.
+- Instruct-mode recipe: temperature 0.7, top_p 0.8, top_k 20, min_p 0, presence_penalty 1.5
+  (repetition_penalty 1.0). The presence penalty is offered "to reduce endless repetitions", with the
+  caveat that higher values can cost accuracy. No warning against greedy decoding.
+- Native context 262k; the routing prompt over 12 hinted repos with their live label lists is 1.4k
+  tokens, so the 4096 window is fine (8192 was tried: +130 MiB VRAM, nothing else).
+- Unsloth's own command runs the UD-Q4_K_XL quant (2.91 GB, "Unsloth Dynamic 2.0"), not Q4_K_M.
+
+Measured through the bench (same fixtures, seed 42; "route" = no repo given, the model picks it):
+
+| Quant | Decoding | Exact | Kind | Extra | Route exact | Route kind | Repo | Route extra | p50 | VRAM |
+|---|---|---|---|---|---|---|---|---|---|---|
+| **Q4_K_M** | **greedy** | **25/30** | 28/30 | 0.13 | **18/30** | 26/30 | 30/30 | 0.47 | 0.55 s | 3.2 GB |
+| Q4_K_M | greedy + presence 1.5 | 25/30 | 28/30 | 0.13 | 18/30 | 26/30 | 30/30 | 0.47 | 0.55 s | 3.2 GB |
+| Q4_K_M | card recipe (temp 0.7) | 23/30 | 29/30 | 0.13 | 16/30 | 26/30 | 29/30 | 0.50 | 0.51 s | 3.3 GB |
+| UD-Q4_K_XL | greedy | 25/30 | 29/30 | 0.10 | 18/30 | 26/30 | 30/30 | 0.43 | 0.54 s | 3.4 GB |
+| UD-Q4_K_XL | card recipe | 23/30 | 27/30 | 0.17 | 15/30 | 26/30 | 30/30 | 0.50 | 0.56 s | 3.4 GB |
+
+Outcome, all in `companion/src/config.js` `llm.sampling` and overridable per install:
+
+- Temperature stays 0. The card's 0.7 loses two exact label sets in both modes, and a classifier
+  wants the argmax anyway. Every sampler field is now sent explicitly so llama-server's defaults
+  (top_k 40, min_p 0.05) never apply by accident.
+- The card's presence penalty of 1.5 ships: label output is identical with and without it, so it
+  only guards the free-text title and body against repetition, which is what the card offers it for.
+- Q4_K_M stays. UD-Q4_K_XL ties on exact sets and gains one kind hit for 160 MiB more VRAM and a
+  bigger download; not worth re-fetching for every install.
+- The route prompt now repeats the "add an area only if the note names it" rule per repo, as the
+  single-repo prompt already did. Route exact went 16 → 18 with fewer stray `terminal` labels; the
+  remaining route misses are the model tacking a plausible area onto notes that name none.
+- The bench takes `--sampling <json>` and `--seed` so a decoding change is measured like a prompt one.
+
 ## 3. Prompt and schema
 
 Three prompt iterations were needed; the lessons are baked into `companion/prompts/issue-draft.system.md`:
@@ -177,6 +217,61 @@ out because it needs package identity, which the csc-built helper does not have.
   form fill the human sees before Ctrl+Enter, and the grammar cannot emit labels or repos outside the lists.
 - Nothing leaves the machine: no model call goes to the network, only the final `gh.create`.
 
+## 8. Code-grounded enrichment (2026-09-22)
+
+The first release restated the note by design (section 3: a 4B model asked to elaborate
+without source material invents). The ask that followed was an issue that knows the code:
+where the bug lives, what the cause probably is, how to approach it. That needs the code in
+the prompt; no model size substitutes for an absent context. Three questions were researched
+(web, 2026-09-22, primary sources) and then measured.
+
+**Harness.** Claude Code pointed at a local server works (llama-server has had an
+Anthropic-compatible `/v1/messages` since PR #17570, Nov 2025) but carries 20-30k tokens of
+fixed system prompt and tool schema per session and defeats the prompt cache unless its
+attribution header is disabled; the general harnesses (opencode, aider, Goose, OpenHands)
+add framework weight without control over output shape. For a fixed 5-10 turn job the right
+layer is llama-server's OpenAI-compatible endpoint driven from the companion: tool-calling
+turns with `tools`, then one tool-free request with a JSON-schema `response_format`, because
+llama.cpp refuses tools and a grammar in one request (issue #11847). `--cache-reuse 256` and
+`cache_prompt` keep the constant prefix (prompt + repo map) paid once per repo.
+
+**Retrieval.** These repos are 20-200 files. A regex symbol map (types, members, first doc
+sentence; 2-6k tokens) handed to the model up front plus `git grep` on demand covers what an
+index would; SQLite FTS5 or tree-sitter would be justified at 1000+ files, embeddings not at
+all for identifier-shaped queries (BM25 matches or beats dense retrieval on code in 2025-26
+evaluations). No new dependency: git is the only child process.
+
+**Model.** Candidates for a 16 GB RTX 5080 were ranked from model cards, llama.cpp issues and
+community reports (Qwen3-Coder-30B-A3B, Qwen3.6-35B-A3B, Devstral Small 2 24B, gpt-oss-20b,
+Nemotron 3 Nano, GLM-4.7-Flash, Gemma 4, Granite 4.x) and the top two mixture-of-experts picks
+were downloaded, along with the dense Qwen3.5-9B as a middle option. Measured through
+`tools/issue-enrich-bench.mjs` on 13 real notes against four local checkouts (desktop-hud,
+sts2-spire-qol, sts2-draw-the-spire, claude-code-config); "hit" = an expected file cited,
+"calls" = tool calls per note, seed 42, greedy:
+
+| Explorer | On GPU | VRAM | Hit | Calls | p50 | p90 | Classifier exact | Notes |
+|---|---|---|---|---|---|---|---|---|
+| **Qwen3.5-4B Q4_K_M** | all | 4.0 GB (32k ctx) | **13/13** | 7.5 | **13 s** | 22 s | **25/30** | shipped; one server does both stages; measured last, with 240-line reads (the 30B row had 160-line reads, the 9B 240) |
+| Qwen3.5-9B UD-Q4_K_XL | all | 6.6 GB | 13/13 | 9.8 | 18 s | 34 s | 16/30 | better calibrated (says "low" when unsure), missed the case-9 double patch, muddled case 1 |
+| Qwen3-Coder-30B-A3B UD-Q4_K_XL | 12 of 48 expert layers | 8.5 GB + ~11 GB RAM | 13/13 | 8.0 | 63 s | 82 s | 23/30 | wrong about a guard it had read (case 1); spent calls on git_log |
+| Qwen3.6-35B-A3B UD-Q4_K_XL | would need more offload | 22 GB file | not run | | | | | same class as the 30B, slower; pointless once the 30B lost on latency |
+
+Spot checks against the code: the 4B's case-9 claim (two Harmony patches on
+`Creature.GainBlockInternal` both crediting `BlockGained`) is true, and neither larger model
+found it. The 4B's case-7 cause ignores the `HasNode(ButtonName)` guard it had read (the 9B
+mentioned it). The 30B's case-1 cause claims the submit function lacks an early return it
+has. Nothing here is a diagnosis; the reported confidence is the useful signal, and the
+prompt asks for "low" plus what to check when the code shows no cause.
+
+Two runs failed before the context was widened: a 22k-char C# map plus eight 160-line reads
+overflowed 16k tokens. The shipped window is 32k with a transcript budget that forces the
+answer at ~70% of it, and `read_file` returns up to 240 lines so a small file is one call.
+Neither the 4B nor the others stop before the turn cap on their own; the cap is the budget.
+
+Safety: `src/repos.js` exposes git-tracked text files only (ignored secrets are invisible by
+construction), resolves every path inside the checkout, caps every result, and runs nothing
+but git. The client can only name a repo the picker may file into, never a folder.
+
 ## Implementation plan (refined)
 
 1. **Runtime install** (`install.ps1`): download the current `llama-b#####-bin-win-cuda-13.4-x64.zip`
@@ -223,7 +318,14 @@ Config sketch:
 
 ```
 node companion/tools/issue-draft-bench.mjs <model.gguf> [--route] [--server <path>\llama-server.exe]
+                                           [--sampling '{"temperature":0.7}'] [--seed 42]
+node companion/tools/issue-enrich-bench.mjs <model.gguf> [--cpu-moe 36] [--only <repo or note substring>]
+node companion/tools/repo-map.mjs <owner/repo>
 ```
+
+The enrichment bench needs the fixture repos checked out under `github.repoRoots`; it writes
+every enriched body to `companion/data/bench/enrich-<tag>.md`, which is where the judgement
+above came from (the hit count only says the right file was cited).
 
 The tool drives `companion/src/llm.js` itself, so it measures exactly the prompt, schema and label
 mapping that ship (the "split" schema above; the research harness's plain and route variants were

@@ -55,7 +55,9 @@ window.HUD = (function () {
     ws.onmessage = (e) => {
       const msg = JSON.parse(e.data);
       if (msg.t === 'state' && !connected) { connected = true; setStatus(''); emit('connected'); }
-      if (msg.reqId && pending[msg.reqId]) { pending[msg.reqId](msg); delete pending[msg.reqId]; }
+      // a progress message (llm.enrich.progress) names the request it belongs to but is not
+      // its reply: resolving on it would hand the widget a progress event instead of the result
+      if (msg.reqId && pending[msg.reqId] && !/\.progress$/.test(msg.t)) { pending[msg.reqId](msg); delete pending[msg.reqId]; }
       emit(msg.t, msg);
     };
     ws.onclose = (e) => {
