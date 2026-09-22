@@ -20,7 +20,7 @@
  */
 HUD.issues = (function () {
   const { $, $$, h } = HUD;
-  const MAX_RECENT = 6;
+  const MAX_RECENT = 3;   // recently filed cards kept and shown
   const MAX_SHOWN = 50;   // list rows rendered at once; typing narrows the rest
   let repos = null;       // [{ repo, private }] once loaded
   let labels = null;      // [{ name, color, description }] of labelsFor once loaded
@@ -391,7 +391,8 @@ HUD.issues = (function () {
   function renderRecent() {
     const list = $('#gh-recent');
     list.textContent = '';
-    for (const it of state.recent || []) {
+    // slice too: a store written before the limit dropped can still hold more
+    for (const it of (state.recent || []).slice(0, MAX_RECENT)) {
       list.append(h('li', { class: 'gh-recent-card no-drag', title: 'Open in browser', onclick: () => HUD.send({ t: 'gh.open', url: it.url }) },
         h('span', { class: 'ref' }, `${shortRepo(it.repo)}#${it.number}`),
         h('span', { class: 'name' }, it.title),
