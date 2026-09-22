@@ -472,6 +472,8 @@ textarea.gh-note { border-color: rgb(var(--accent-rgb) / .35); }
 .settings-color::-webkit-color-swatch-wrapper { padding: 2px; }
 .settings-color::-webkit-color-swatch { border: 0; border-radius: 4px; }
 .settings-test { font-size: .8em; }
+.settings-hint { margin: .3em 0 .5em 15.8em; font-size: .82em; line-height: 1.45; color: #ffd08a; }
+.settings-hint b { font-weight: 600; }
 /* bool: a switch, so it reads at a glance and is a mouse-only control (we sends no keys) */
 .settings-switch-wrap { position: relative; display: inline-block; width: 2.6em; height: 1.4em; cursor: pointer; }
 .settings-switch { position: absolute; opacity: 0; width: 0; height: 0; }
