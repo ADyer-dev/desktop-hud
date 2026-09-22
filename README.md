@@ -176,9 +176,11 @@ back). Shortcuts (Windows Terminal-like):
 | Ctrl+V / Ctrl+Shift+V | paste |
 | Shift+PgUp/PgDn, Ctrl+Shift+Home/End | scroll |
 
-Full-screen apps that draw their own selection (Claude Code, tmux, vim) copy through the
+Full-screen apps that draw their own selection (tmux, vim with `mouse=a`) copy through the
 terminal's OSC 52 sequence, which the widget honours (write-only: programs can set the
-clipboard, never read it).
+clipboard, never read it). Apps that only ask for mouse clicks and wheel reports (Claude
+Code) don't take the mouse away: dragging over them still selects and copies as in a plain
+shell, and the wheel still scrolls the app.
 
 **Todo / Notes / Issues.** Ctrl+Tab switches tabs, Tab moves between fields, Esc or clicking
 elsewhere releases the keyboard. Todo box: Enter adds. Notes: Enter = newline, Ctrl+N = new
