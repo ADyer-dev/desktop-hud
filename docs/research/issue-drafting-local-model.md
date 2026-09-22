@@ -205,6 +205,33 @@ companion spawns the same way as llama-server (whisper.cpp `whisper-server` with
 Vosk is the low-footprint fallback with worse accuracy on jargon. `Windows.Media.SpeechRecognition` is
 out because it needs package identity, which the csc-built helper does not have.
 
+**Implemented (issue #5, 2026-09-22).** As planned, with these choices:
+
+- *Chord*: `voice.chord` in `companion/config.json` (empty by default, so off). The companion
+  parses it (`companion/src/voice.js`, `parseChord`) and sends `ptt <vk> <mods> <anywhere>
+  <maxSeconds>` to the helper, which checks it first in the one `WH_KEYBOARD_LL` callback: exact
+  modifier match on press, stop on the key's release whatever the modifiers did meanwhile, repeats
+  swallowed. Desktop-foreground only unless `voice.anywhere`. The hook only flips a flag; recording
+  runs on its own MTA thread, because a blocking low-level hook stalls every keyboard.
+- *Capture*: WASAPI through hand-written COM interop (`IMMDeviceEnumerator` → `IMMDevice` →
+  `IAudioClient` → `IAudioCaptureClient`, vtable prefixes only), shared mode with
+  `AUTOCONVERTPCM | SRC_DEFAULT_QUALITY` so the audio engine converts the mix format to 16 kHz mono
+  16-bit PCM itself: no resampler in the helper, and no NuGet. `waveIn*` was the fallback and was
+  not needed. The take is buffered in memory and written to `%TEMP%\hud-voice-<ticks>.wav`; the
+  path goes over the existing stdout channel (`{"t":"voice","phase":"stop","path":…}`), which
+  keeps megabytes of base64 off the JSON-lines pipe. Takes under 0.3 s are dropped as taps.
+- *STT*: `whisper-server` spawned lazily on the first press (the model loads while you speak),
+  `/inference` with the WAV, bracketed non-speech tags stripped, the WAV deleted either way. The
+  server has no idle unload, so the companion kills it after `voice.idleSeconds` (300) without a
+  note: the same VRAM policy as the drafting model, by a different mechanism. Missing binary or
+  model is a notice in the Issues status line; nothing is downloaded.
+- *Delivery*: `{t:"voice", phase:"text", text}` to widget clients, appended to the capture box by
+  `wallpaper/js/issues.js` (`onVoice`); no keystroke synthesis.
+
+Not measured yet: end-to-end latency on the target machine (the acceptance asks for about a
+second from release with the server warm; `small.en` on a CUDA build is well under that for a
+sentence in whisper.cpp's own benchmarks, the cold start adds the model load).
+
 ## 7. Security
 
 - The model server binds 127.0.0.1 only, is spawned with an explicit argv (no shell), and is killed with
