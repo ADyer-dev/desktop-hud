@@ -83,7 +83,8 @@
       <div class="win-body tab-body hidden" data-body="notes">
         <div class="notes-grid" id="notes-grid"></div>
       </div>
-      <div class="win-body tab-body hidden" data-body="issues">
+      <!-- data-wheel: the wheel scrolls the tab from anywhere over the widget (windows.js) -->
+      <div class="win-body tab-body hidden" data-body="issues" data-wheel>
         <div class="gh-setup empty hidden" id="gh-setup">No GitHub token yet. Add <code>"github": { "token": "…" }</code> (fine-grained PAT with access to your repos, Issues: read and write) to <code>companion/config.json</code> and restart the companion.</div>
         <div class="gh-form" id="gh-form">
           <!-- capture box: one sentence in, the local model fills the form below (hidden while the model is off) -->
