@@ -205,7 +205,10 @@ End to the bottom of the agenda, Esc releases the keyboard.
 
 **Notifications.** Click a notification (or Ctrl+` to the widget, ↑↓, Enter) to open it. Toasts
 that carry a protocol deep link (Slack, Signal, Windows Security, …) open exactly what the real
-toast would – the conversation itself; the rest bring their app up. System toasts with nothing
+toast would – the conversation itself; the rest bring their app up, and the row's tooltip says
+which of the two a click will do. Discord is the notable "app only" case: its toasts carry no
+link at all (title, body, avatar), and the map from a toast to its channel lives only inside
+Discord's own process, so no outside reader can open the message. System toasts with nothing
 behind them just shake. The widget is a log, not a mirror: Slack withdraws a toast from Windows
 the moment the message is read on any device, so notifications are kept for
 `notifications.retainHours` (default 24; 0 = mirror Windows) after they are withdrawn – in
