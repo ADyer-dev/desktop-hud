@@ -44,12 +44,30 @@ HUD.calendar = (function () {
     }
   }
 
+  // a meeting with a google meet link (google's feed carries it) is a clickable row with a
+  // "meet" tag; the click asks the companion to open the call by event id (the wallpaper never
+  // names a url). a refused or unanswered request shakes the row instead of failing silently
+  async function join(row, ev) {
+    if (row.classList.contains('opening')) return;
+    row.classList.add('opening');
+    const r = await HUD.request({ t: 'cal.open', id: ev.id }, 5000);
+    row.classList.remove('opening');
+    if (!r || !r.ok) { row.classList.add('nope'); setTimeout(() => row.classList.remove('nope'), 500); }
+  }
+
   function agendaItem(ev, now) {
     const cls = ['agenda-item'];
     if (ev.end < now) cls.push('past'); else if (ev.start <= now) cls.push('now');
-    return h('div', { class: cls.join(' ') },
+    if (ev.meet) cls.push('meet', 'no-drag');
+    const attrs = { class: cls.join(' ') };
+    if (ev.meet) { attrs.title = 'Join Google Meet'; attrs.onclick = () => join(row, ev); }
+    const row = h('div', attrs,
       h('span', { class: 'agenda-time' }, ev.allDay ? 'All day' : fmtTime(ev.start)),
-      h('span', { class: 'agenda-title' }, ev.title, ev.location ? h('span', { class: 'agenda-loc' }, ev.location) : null));
+      h('span', { class: 'agenda-title' }, ev.title,
+        ev.meet ? h('span', { class: 'agenda-meet' }, 'Meet') : null,
+        // google puts the meet link in the location too; the tag already says it, so hide that
+        ev.location && ev.location !== ev.meet ? h('span', { class: 'agenda-loc' }, ev.location) : null));
+    return row;
   }
 
   function renderAgenda() {
