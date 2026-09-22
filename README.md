@@ -120,7 +120,17 @@ the page's localStorage so they hold even while the running companion predates t
 value set here **overrides** WE's panel for that property; ● marks an override, ↺ per row or
 *Reset all* drops them and WE / `project.json` applies again. The glitch row's **Test** fires
 one synthetic beat so the strength can be judged without music (outside WE there is no audio
-feed, so the glitch never fires on its own there). The custom image/video rows are path boxes
+feed, so the glitch never fires on its own there). The feed is normalised by the loudest
+recent level (capped at 10x), so a player whose own volume slider sits low still drives the
+glitch; WE's *audio threshold* (Settings → General → Audio) should stay at 0 or a quiet
+source is gated to nothing before the wallpaper sees it. Inside WE the feed only runs while the
+wallpaper's **Audio recording** box is ticked (WE → select Desktop HUD → properties pane on
+the right; it is off for a freshly imported project), and WE records the **Windows default
+output device**, so music going through another device (a player's own output setting, a
+headset that is not the default) reaches WE as silence; WE → Settings → General → Audio →
+*Audio input device* picks the device to listen to. The panel tells the two apart under the
+glitch row (no samples at all, or samples that stay flat while now playing says a track is
+playing), since a beat-driven glitch with no beats looks like a dead slider. The custom image/video rows are path boxes
 (absolute, or relative to `wallpaper/`) since a wallpaper cannot browse the disk. Combo
 properties are a row of buttons, not a dropdown: a `<select>` that becomes visible crashes
 the renderer of Wallpaper Engine's Chromium (the desktop turns into a

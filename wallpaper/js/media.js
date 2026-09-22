@@ -160,5 +160,6 @@ HUD.media = (function () {
     setInterval(renderProgress, 500);
     requestAnimationFrame(drawViz);
   }
-  return { start };
+  // for the settings panel: a track is playing while the audio feed stays flat means we records the wrong device
+  return { start, isPlaying: () => state.playing, app: () => state.app };
 })();
