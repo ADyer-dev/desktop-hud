@@ -62,6 +62,18 @@ const server = http.createServer((req, res) => {
   });
 });
 
+// a failed bind (usually a second companion started while one is running, e.g. the logon
+// shortcut plus a manual start) must end this process, or it lingers with no port, no pid
+// file and no sessions. this handler is attached before the websocket server on purpose:
+// ws forwards the http server's 'error' to its own emitter, and with no listener there it
+// throws inside the emit loop, so a handler registered later would never run. the wss
+// listener below exists for the same reason - it must never be left without one.
+function fatal(e) {
+  log(e.code === 'EADDRINUSE' ? `port ${cfg.port} in use - is the companion already running?` : `server: ${e.message}`);
+  process.exit(1);
+}
+server.on('error', fatal);
+
 const wss = new WebSocketServer({
   server,
   maxPayload: 4 * 1024 * 1024,
@@ -72,6 +84,7 @@ const wss = new WebSocketServer({
     return ok;
   },
 });
+wss.on('error', fatal);
 
 const send = (ws, msg) => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); };
 const broadcast = (msg) => { for (const ws of clients) send(ws, msg); };
@@ -295,10 +308,6 @@ notifs.on('changed', (items) => broadcast({ t: 'notifs', items }));
 llm.on('status', (s) => broadcast({ t: 'llm.status', ...s }));
 calendar.on('changed', (events) => broadcast({ t: 'events', events }));
 
-server.on('error', (e) => {
-  log(e.code === 'EADDRINUSE' ? `port ${cfg.port} in use — is the companion already running?` : `server: ${e.message}`);
-  process.exit(1);
-});
 server.listen(cfg.port, '127.0.0.1', () => {
   log(`desktop-hud companion on http://127.0.0.1:${cfg.port}`);
   fs.writeFileSync(path.join(DATA_DIR, 'companion.pid'), String(process.pid));
