@@ -189,12 +189,40 @@ textarea.hud-input.autogrow { max-height: calc(132px * var(--scale)); line-heigh
 .term-tab.popped { opacity: .55; border-style: dashed; border-color: var(--line); }
 .term-tab.popped .label::after { content: " ↗"; }
 .term-tab.popped .pop, .term-tab.popped .dot { display: none; }
+/* shortcut hints: one line under the tab bar. it never wraps; rows past the edge fade out
+   (the "?" table has them all), so the tab bar keeps its full width at the widget's min width */
+.term-hints {
+  flex: none; display: flex; align-items: center; gap: 1.1em; height: calc(22px * var(--scale)); padding: 0 .85em;
+  border-bottom: 1px solid var(--line); overflow: hidden; white-space: nowrap; font-size: .72em; color: var(--text-faint);
+  cursor: grab; mask-image: linear-gradient(to right, #000 calc(100% - 2.5em), transparent);
+}
+body.layout-locked .term-hints { cursor: default; }
+.term-hints .hint { flex: none; }
+.term-hints .hint.faint { opacity: .6; }
+.term-hints kbd, .term-help kbd {
+  font-family: var(--font-figure); font-size: .95em; letter-spacing: .03em; color: var(--text-dim);
+  padding: .05em .4em; border-radius: 4px; border: 1px solid var(--line-strong); background: rgb(255 255 255 / .04);
+}
+#term-help.active { background: rgb(255 255 255 / .1); color: var(--text); }
+.term-help {
+  position: absolute; z-index: 6; top: calc(44px * var(--scale)); right: 8px; width: min(26em, calc(100% - 16px));
+  max-height: calc(100% - 56px); overflow-y: auto; font-size: .84em; color: var(--text-dim);
+  background: rgb(18 18 20 / .97); border: 1px solid var(--line-strong); border-radius: 10px; padding: .5em .7em;
+  box-shadow: 0 14px 30px -10px rgb(0 0 0 / .7);
+}
+.term-help table { border-collapse: collapse; width: 100%; }
+.term-help td { padding: .28em .3em; vertical-align: top; }
+.term-help td:first-child { white-space: nowrap; }
+.term-help .modes { display: flex; align-items: center; gap: .25em; margin-top: .5em; padding-top: .5em; border-top: 1px solid var(--line); }
+.term-help .modes .lbl { font-family: var(--font-label); font-size: .7em; letter-spacing: .18em; text-transform: uppercase; color: var(--text-faint); margin-right: .5em; }
+.term-help .modes .bar-tab { font-size: .7em; }
 .term-drop {
   position: absolute; inset: 6px; top: calc(46px * var(--scale)); z-index: 4; display: none; place-items: center;
   border: 2px dashed rgb(255 255 255 / .45); border-radius: 10px; background: rgb(255 255 255 / .06);
   font-family: var(--font-label); font-size: .8em; letter-spacing: .2em; text-transform: uppercase; color: var(--text);
 }
 #w-terminal.dock-target .term-drop { display: grid; }
+#w-terminal.hints .term-drop { top: calc(68px * var(--scale)); }
 .term-toast {
   position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 5; max-width: 90%;
   background: rgb(20 20 22 / .95); border: 1px solid var(--line-strong); border-radius: 8px; padding: .6em .9em;

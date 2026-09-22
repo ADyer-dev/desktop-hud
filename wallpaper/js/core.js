@@ -83,7 +83,7 @@ window.HUD = (function () {
     schemecolor: '0.92 0.92 0.92', use_theme: true, theme_colored: false, theme_earring: true, theme_motion: true,
     theme_audio: true, theme_glitch: 25, theme_brightness: 100,
     background_image: '', background_video: '', background_dim: 0, background_blur: 0,
-    panel_opacity: 80, ui_scale: 100, terminal_font_size: 15,
+    panel_opacity: 80, ui_scale: 100, terminal_font_size: 15, terminal_hints: 'contextual',
     clock_24h: false, clock_seconds: false, media_panel: false, show_clock: true, show_calendar: true, show_media: true,
     show_todo: true, show_notifications: true, show_terminal: true,
   };

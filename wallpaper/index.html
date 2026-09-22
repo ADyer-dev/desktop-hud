@@ -32,7 +32,11 @@
         <button class="bar-btn" data-new="bash" title="New Bash tab (Ctrl+Shift+T)"><span>+</span> Bash</button>
         <button class="bar-btn" data-new="powershell" title="New PowerShell tab (Ctrl+Shift+P)"><span>+</span> PS</button>
         <button class="bar-btn icon" id="term-layout" title="Tabs / split view (Ctrl+Shift+G)">&#x25EB;</button>
+        <button class="bar-btn icon" id="term-help" title="Keyboard shortcuts">?</button>
       </header>
+      <!-- shortcut hints: a slim strip under the tabs (terminal.js fills it) and the full table behind "?" -->
+      <div class="term-hints hidden" id="term-hints"></div>
+      <div class="term-help no-drag hidden" id="term-help-pop"></div>
       <div class="win-body term-panes" id="term-panes"></div>
       <div class="term-drop" id="term-drop"><span>Drop here to dock into the HUD</span></div>
       <div class="term-toast" id="term-toast"></div>

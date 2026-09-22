@@ -24,6 +24,10 @@
       "panel_opacity": { "order": 11, "text": "Panel opacity", "type": "slider", "min": 20, "max": 100, "value": 80 },
       "ui_scale": { "order": 12, "text": "UI scale (%)", "type": "slider", "min": 60, "max": 160, "value": 100 },
       "terminal_font_size": { "order": 13, "text": "Terminal font size", "type": "slider", "min": 10, "max": 28, "value": 15 },
+      "terminal_hints": { "order": 13, "text": "Terminal: shortcut hints", "type": "combo", "value": "contextual", "options": [
+        { "label": "Contextual (retire once learned)", "value": "contextual" },
+        { "label": "Show all", "value": "show" },
+        { "label": "Off", "value": "off" } ] },
       "clock_24h": { "order": 14, "text": "24-hour clock", "type": "bool", "value": false },
       "clock_seconds": { "order": 15, "text": "Show seconds", "type": "bool", "value": false },
       "media_panel": { "order": 15, "text": "Now playing: panel style (off = overlay)", "type": "bool", "value": false },

@@ -127,7 +127,11 @@ widget opens a matching tab in the same folder and leaves the original window al
 
 Click a terminal, then type – or skip the mouse: with the desktop focused (Win+D), **Ctrl+`**
 focuses the terminal, and pressing it again moves to the next widget (Shift reverses).
-Shortcuts (Windows Terminal-like):
+The strip under the tabs shows the shortcuts that apply right now (Ctrl+Tab once there are
+two tabs, Ctrl+C while text is selected, …) and retires each one after you have used it five
+times; **?** in the bar lists them all and switches the strip between *All*, *Contextual* and
+*Off* (also the *Terminal: shortcut hints* wallpaper property; *Reset* brings retired hints
+back). Shortcuts (Windows Terminal-like):
 
 | Keys | Action |
 |---|---|
