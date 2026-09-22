@@ -283,6 +283,11 @@ textarea.gh-body { flex: 1 0 calc(84px * var(--scale)); line-height: 1.4; }
 .gh-status { font-size: .86em; color: var(--text-dim); min-height: 1.3em; word-break: break-word; }
 .gh-status.error { color: var(--danger); }
 .gh-status.ok { color: #a8e6cf; }
+.gh-status.busy { color: var(--text); }
+/* capture box: the accent border says "start here"; the pulse means the model is working */
+textarea.gh-note { border-color: rgb(var(--accent-rgb) / .35); }
+.gh-capture.busy textarea.gh-note { animation: gh-pulse 1.2s ease-in-out infinite; }
+@keyframes gh-pulse { 50% { border-color: rgb(var(--accent-rgb) / .9); } }
 #gh-submit:disabled { opacity: .4; cursor: default; }
 .gh-recent { flex: none; border-top: 1px solid var(--line); padding-top: .35em; }
 .gh-recent:empty { display: none; }

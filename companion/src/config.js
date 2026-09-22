@@ -45,6 +45,21 @@ const DEFAULTS = {
     repos: [],
     // labels added to every issue. the picker itself offers each repo's own labels.
     labels: [],
+    // "owner/repo": one-line description. when the capture box is used with no repo picked,
+    // the drafting model routes the note to one of these. empty = no routing, pick a repo first.
+    repoHints: {},
+  },
+  llm: {
+    // local model that turns a one-line note into an issue draft (issues tab capture box).
+    // install.ps1 downloads llama-server (runtime/llama) and the model (models/); false or a
+    // missing file leaves the issues tab as the plain form.
+    enabled: true,
+    server: 'runtime/llama/llama-server.exe', // relative to companion/
+    model: 'models/Qwen3.5-4B-Q4_K_M.gguf',    // relative to companion/
+    port: 17866,
+    sleepSeconds: 300, // idle seconds before llama-server unloads the model (frees vram, ~1.6 s to wake)
+    gpuLayers: 99,     // 0 = cpu only (about 4 s per draft instead of 0.5 s)
+    contextTokens: 4096,
   },
 };
 

@@ -86,6 +86,10 @@
       <div class="win-body tab-body hidden" data-body="issues">
         <div class="gh-setup empty hidden" id="gh-setup">No GitHub token yet. Add <code>"github": { "token": "…" }</code> (fine-grained PAT with access to your repos, Issues: read and write) to <code>companion/config.json</code> and restart the companion.</div>
         <div class="gh-form" id="gh-form">
+          <!-- capture box: one sentence in, the local model fills the form below (hidden while the model is off) -->
+          <div class="gh-capture hidden" id="gh-capture">
+            <textarea id="gh-note" class="hud-input autogrow gh-note" rows="1" placeholder="Describe it in a sentence — Enter drafts, Ctrl+Enter files" spellcheck="false"></textarea>
+          </div>
           <div class="gh-repo">
             <input id="gh-repo" class="hud-input" placeholder="Repository — type to filter, ↑↓ Enter" spellcheck="false">
             <ul class="gh-repo-list hidden" id="gh-repo-list"></ul>

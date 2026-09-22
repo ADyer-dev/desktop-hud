@@ -12,6 +12,7 @@ import { Notifications } from './notifications.js';
 import { Calendar } from './calendar.js';
 import { Store } from './store.js';
 import { GitHub } from './github.js';
+import { Llm, LlmError } from './llm.js';
 
 const LOG_FILE = path.join(DATA_DIR, 'companion.log');
 function log(msg) {
@@ -30,6 +31,7 @@ const notifs = new Notifications(cfg.notifications, log);
 const calendar = new Calendar(cfg.calendar, log);
 const store = new Store();
 const github = new GitHub(cfg.github, log);
+const llm = new Llm(cfg.llm, log);
 const clients = new Set();
 
 // ---------------------------------------------------------------- security
@@ -82,6 +84,8 @@ function snapshot() {
     notes: store.data.notes,
     github: store.data.github,
     githubConfigured: github.configured,
+    llm: llm.status,        // off | starting | ready | asleep | error (issues tab capture box)
+    llmReason: llm.reason,
     notifClearedAt: store.data.notifClearedAt,
     layout: store.data.layout,
     ui: store.data.ui,
@@ -212,6 +216,24 @@ wss.on('connection', (ws) => {
         catch (e) { log(`github: ${e.message}`); send(ws, { t: 'gh.created', reqId: m.reqId, error: e.message, status: e.status || 0 }); }
         break;
       case 'gh.open': github.open(m.url); break;
+      // local model drafts an issue from a one-line note. the repo's labels come from github.js
+      // (allowlist + real label list), never from the client; with no repo the note is routed
+      // among the repos that have a hint in config. the reply is a form fill, filing is gh.create
+      case 'llm.draft':
+        try {
+          let draft;
+          if (m.repo) {
+            draft = await llm.draft({ note: m.note, repo: m.repo, labels: await github.labels(m.repo, false), hint: (cfg.github.repoHints || {})[m.repo] });
+          } else {
+            const hints = cfg.github.repoHints || {};
+            const allowed = (await github.repos(false)).filter((r) => typeof hints[r.repo] === 'string' && hints[r.repo]);
+            if (!allowed.length) throw new LlmError('pick a repository first (github.repoHints in config.json enables routing)');
+            const candidates = await Promise.all(allowed.map(async (r) => ({ repo: r.repo, hint: hints[r.repo], labels: await github.labels(r.repo, false) })));
+            draft = await llm.draft({ note: m.note, candidates });
+          }
+          send(ws, { t: 'llm.drafted', reqId: m.reqId, draft });
+        } catch (e) { log(`llm: ${e.message}`); send(ws, { t: 'llm.drafted', reqId: m.reqId, error: e.message }); }
+        break;
     }
   });
 
@@ -251,6 +273,7 @@ fs.watchFile(path.join(ROOT, 'config.json'), { interval: 2000 }, () => {
   } catch (e) { log(`config reload: ${e.message}`); }
 });
 notifs.on('changed', (items) => broadcast({ t: 'notifs', items }));
+llm.on('status', (s) => broadcast({ t: 'llm.status', ...s }));
 calendar.on('changed', (events) => broadcast({ t: 'events', events }));
 
 server.on('error', (e) => {
@@ -263,11 +286,13 @@ server.listen(cfg.port, '127.0.0.1', () => {
   helper.start();
   notifs.start();
   calendar.start();
+  llm.start();
 });
 
 function shutdown() {
   store.flush();
   helper.stop();
+  llm.stop();
   terms.killAll();
   process.exit(0);
 }
