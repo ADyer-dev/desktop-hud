@@ -4,6 +4,8 @@
   Wallpaper Engine project. Safe to re-run any time (e.g. after editing the
   wallpaper source) - it only fills in what's missing and re-syncs files.
 
+.PARAMETER NoLlm       Skip the local drafting model (llama-server + a 2.7 GB gguf); the Issues tab
+                       then stays a plain form.
 .PARAMETER NoStartup   Don't register the companion to start at logon.
 .PARAMETER NoStart     Don't start the companion at the end if none is running.
 .PARAMETER Restart     Stop and restart the running companion (ends every terminal session).
@@ -12,6 +14,7 @@
 .PARAMETER TerminalDir  Folder new terminals open in (default: the folder containing desktop-hud).
 #>
 param(
+  [switch]$NoLlm,
   [switch]$NoStartup,
   [switch]$NoStart,
   [switch]$Restart,
@@ -50,6 +53,45 @@ if (-not (Test-Path (Join-Path $Companion 'node_modules\ws'))) {
   Push-Location $Companion
   try { & (Join-Path $NodeDir 'npm.cmd') install --no-fund --no-audit; if ($LASTEXITCODE) { throw 'npm install failed' } }
   finally { Pop-Location }
+}
+
+# ---------------------------------------------------------------- 2b. local drafting model (issues tab capture box)
+# llama-server from a portable llama.cpp build plus a small gguf, both gitignored. the cuda 13.x
+# asset is the one that has a blackwell (rtx 50) target; the 12.x asset silently lacks it. only
+# llama-server.exe and the dlls are kept, the other tools in the zip are dropped. -NoLlm skips
+# all of this and the issues tab stays a plain form. nothing here touches a running companion.
+$LlamaBuild = 'b11095'
+$LlamaDir   = Join-Path $Companion 'runtime\llama'
+$LlamaExe   = Join-Path $LlamaDir 'llama-server.exe'
+$ModelDir   = Join-Path $Companion 'models'
+$ModelFile  = Join-Path $ModelDir 'Qwen3.5-4B-Q4_K_M.gguf'
+$ModelUrl   = 'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf'
+function Get-BigFile($url, $out) {
+  # curl.exe (in windows since 1803) streams to disk; Invoke-WebRequest buffers the whole file in ram
+  $curl = Join-Path $env:WINDIR 'System32\curl.exe'
+  if (Test-Path $curl) { & $curl -L --fail --retry 3 -o $out $url; if ($LASTEXITCODE) { throw "download failed: $url" } }
+  else { Invoke-WebRequest $url -OutFile $out }
+}
+if (-not $NoLlm) {
+  if (-not (Test-Path $LlamaExe)) {
+    Step "Downloading llama.cpp $LlamaBuild (cuda 13.4 build + runtime dlls)"
+    New-Item -ItemType Directory -Force $LlamaDir | Out-Null
+    foreach ($name in @("llama-$LlamaBuild-bin-win-cuda-13.4-x64.zip", 'cudart-llama-bin-win-cuda-13.4-x64.zip')) {
+      $zip = Join-Path $env:TEMP $name
+      Get-BigFile "https://github.com/ggml-org/llama.cpp/releases/download/$LlamaBuild/$name" $zip
+      Expand-Archive $zip -DestinationPath $LlamaDir -Force
+      Remove-Item $zip -Force
+    }
+    Get-ChildItem $LlamaDir -File | Where-Object {
+      ($_.Extension -eq '.exe' -and $_.Name -ne 'llama-server.exe') -or ($_.Name -like '*-impl.dll' -and $_.Name -ne 'llama-server-impl.dll') -or $_.Name -like 'LICENSE*'
+    } | Remove-Item -Force
+  }
+  if (-not (Test-Path $ModelFile)) {
+    Step 'Downloading Qwen3.5-4B Q4_K_M (2.7 GB, once)'
+    New-Item -ItemType Directory -Force $ModelDir | Out-Null
+    Get-BigFile $ModelUrl "$ModelFile.part"
+    Move-Item "$ModelFile.part" $ModelFile -Force
+  }
 }
 
 # ---------------------------------------------------------------- 3. running companion: keep it unless -Restart

@@ -222,10 +222,13 @@ Config sketch:
 ## Reproducing the numbers
 
 ```
-node companion/tools/issue-draft-bench.mjs <model.gguf> --split --server <path>\llama-server.exe
+node companion/tools/issue-draft-bench.mjs <model.gguf> [--route] [--server <path>\llama-server.exe]
 ```
 
-Raw summaries from this pass are in `issue-drafting-bench-results.jsonl` next to this file. The web
+The tool drives `companion/src/llm.js` itself, so it measures exactly the prompt, schema and label
+mapping that ship (the "split" schema above; the research harness's plain and route variants were
+one-off). Raw summaries from the research pass are in `issue-drafting-bench-results.jsonl` next to
+this file. The web
 research behind sections 1, 2 and 6 was done on 2026-09-21 against the llama.cpp, Ollama, LM Studio and
 Microsoft documentation, the Hugging Face model pages and a WezTerm issue diagnosing the same voice
 typing failure mode; the binaries and models used were downloaded fresh for the run and are not
