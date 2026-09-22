@@ -113,9 +113,18 @@ export class Llm extends EventEmitter {
     const args = [
       '--model', this.model, '--host', '127.0.0.1', '--port', String(this.cfg.port),
       '-ngl', String(this.cfg.gpuLayers), '-c', String(this.cfg.contextTokens), '-np', '1',
-      // the gguf's own chat template, thinking off (qwen), no reasoning-preserve (granite errors
+      // the gguf's own chat template with thinking off: qwen3.5 thinks by default and its card says
+      // only the template's enable_thinking switch turns that off (the /nothink soft switch is not
+      // supported), which is what --reasoning off sets; the per-request chat_template_kwargs below
+      // repeats it so a server default cannot flip it back. no reasoning-preserve (granite errors
       // under a grammar with it), no web ui, and the idle unload that keeps vram free for games
       '--jinja', '--reasoning', 'off', '--no-reasoning-preserve', '--no-webui', '--flash-attn', 'on',
+      // prompt cache across the turns of an exploration (enrich.js): a turn only re-reads the
+      // tokens after the longest cached prefix, so the system prompt + repo map are paid once
+      '--cache-reuse', '256',
+      // mixture-of-experts models bigger than vram: the expert weights of the first N layers
+      // live in system ram (the 3B active parameters keep it fast); dense models ignore it
+      ...(Number(this.cfg.cpuMoeLayers) > 0 ? ['--n-cpu-moe', String(this.cfg.cpuMoeLayers)] : []),
       ...(this.cfg.sleepSeconds > 0 ? ['--sleep-idle-seconds', String(this.cfg.sleepSeconds)] : []),
     ];
     let proc;
@@ -190,22 +199,46 @@ export class Llm extends EventEmitter {
       const list = (Array.isArray(candidates) ? candidates : []).filter((c) => c && typeof c.repo === 'string' && Array.isArray(c.labels)).slice(0, MAX_ROUTE_REPOS);
       if (!list.length) throw new LlmError('pick a repository first');
       repos = new Map(list.map((c) => [c.repo, c.labels]));
-      // the grammar branches on the repo (first property), so only that repo's areas are allowed
+      // the grammar branches on the repo (first property), so only that repo's areas are allowed.
+      // the area rule is repeated per repo exactly as in the single-repo prompt: without it the
+      // model tacked the first area in the list onto half the routed drafts (bench, route mode)
       schema = { type: 'object', anyOf: list.map((c) => { const s = this.#schema(c.labels); return { ...s, properties: { repo: { type: 'string', const: c.repo }, ...s.properties }, required: ['repo', ...s.required] }; }) };
-      user = `pick the repo the note belongs to, then draft the issue.\n\n${list.map((c) => `### ${c.repo}\n${cleanText(c.hint).slice(0, 300) || '(no description)'}\narea labels:\n${labelLines(areaLabels(c.labels))}`).join('\n\n')}\n\nnote:\n${text}`;
+      user = `pick the repo the note belongs to, then draft the issue.\n\n${list.map((c) => `### ${c.repo}\n${cleanText(c.hint).slice(0, 300) || '(no description)'}\narea labels (add one only if the note names that area):\n${labelLines(areaLabels(c.labels))}`).join('\n\n')}\n\nnote:\n${text}`;
     }
 
+    // decoding comes from config (defaults: the model card's instruct-mode recipe, see config.js);
+    // every field is sent explicitly so llama-server's own defaults (top_k 40, min_p 0.05) never
+    // apply by accident. max_tokens is well over the grammar's 1200-char body cap
+    const s = this.cfg.sampling || {};
     const body = {
       messages: [{ role: 'system', content: this.prompt }, { role: 'user', content: user }],
-      temperature: 0, max_tokens: 500,
+      temperature: s.temperature ?? 0, top_p: s.topP ?? 1, top_k: s.topK ?? 0, min_p: s.minP ?? 0,
+      presence_penalty: s.presencePenalty ?? 0, repeat_penalty: s.repeatPenalty ?? 1,
+      ...(Number.isInteger(s.seed) ? { seed: s.seed } : {}),
+      max_tokens: 500,
       response_format: { type: 'json_schema', json_schema: { name: 'issue', schema } },
       chat_template_kwargs: { enable_thinking: false },
     };
+    const reply = await this.chat(body, DRAFT_TIMEOUT_MS);
+    const content = reply?.choices?.[0]?.message?.content;
+    let json;
+    try { json = JSON.parse(content); } catch { throw new LlmError('the drafting model returned no usable json, try again'); }
+    if (reply?.choices?.[0]?.finish_reason === 'length') throw new LlmError('the draft ran on too long, try a shorter note');
+    return this.#toDraft(json, repo || json.repo, repos, text);
+  }
+
+  // one openai-compatible chat completion against this server, for draft() and for the
+  // tool-calling turns of enrich.js. resolves the parsed reply; throws LlmError with a message
+  // the widget can show. counts as use for the idle clock either way
+  async chat(body, timeoutMs = DRAFT_TIMEOUT_MS) {
+    if (this.state === 'off') throw new LlmError(`drafting is off: ${this.reason}`);
+    if (this.state === 'error') throw new LlmError(`drafting model failed: ${this.reason}`);
+    if (this.state === 'starting') throw new LlmError('the drafting model is still starting, try again in a moment');
     this.busy++;
     let res;
     try {
       res = await fetch(`${this.#base}/v1/chat/completions`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(DRAFT_TIMEOUT_MS),
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (e) {
       throw new LlmError(e.name === 'TimeoutError' ? 'the drafting model took too long (is a game hogging the gpu?)' : `drafting model unreachable: ${e.message}`);
@@ -217,12 +250,7 @@ export class Llm extends EventEmitter {
       const detail = (await res.text().catch(() => '')).slice(0, 200);
       throw new LlmError(`drafting model returned ${res.status}: ${detail}`);
     }
-    const reply = await res.json().catch(() => null);
-    const content = reply?.choices?.[0]?.message?.content;
-    let json;
-    try { json = JSON.parse(content); } catch { throw new LlmError('the drafting model returned no usable json, try again'); }
-    if (reply?.choices?.[0]?.finish_reason === 'length') throw new LlmError('the draft ran on too long, try a shorter note');
-    return this.#toDraft(json, repo || json.repo, repos, text);
+    return res.json().catch(() => null);
   }
 
   // the split schema: the model classifies (kind, areas, priority) and writes title + body.
