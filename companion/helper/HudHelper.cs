@@ -10,10 +10,18 @@
 // now-playing info + controls (Windows media sessions, e.g. Spotify), and
 // foreground-window change notifications.
 //
+// voice notes (issue #5): a push-to-talk chord, configured by the companion and off until
+// it sends one, is one more case in the same keyboard hook (never a second hook). held =
+// the default microphone is recorded (wasapi, 16 khz mono pcm), released = the take is
+// written to a temp wav whose path goes out on stdout; the companion transcribes it.
+//
 // Protocol: newline-delimited commands on stdin, JSON lines on stdout.
 //   stdin : capture 1|0 | media playpause|next|prev | seek <seconds> | clipset <base64 utf8> | clipget
+//           ptt <vk> <mods ctrl=1 alt=2 shift=4> <anywhere 0|1> <maxSeconds> | ptt off
 //   stdout: {"t":"key",...} | {"t":"fg","desktop":true} | {"t":"clip","text":"..."} | {"t":"ready"}
 //           {"t":"media",...} | {"t":"art","data":"data:image/...;base64,..."}
+//           {"t":"voice","phase":"start"} | {"t":"voice","phase":"stop","path":"<wav or empty>","ms":n}
+//           {"t":"voice","phase":"error","message":"..."}
 //
 // Build: see install.ps1 (references System32\WinMetadata for the media APIs).
 
@@ -21,6 +29,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -93,6 +102,13 @@ static class HudHelper
         media.IsBackground = true;
         media.Start();
 
+        // wasapi objects are created and used on this one mta thread, so no com marshaling
+        // through the sta ui thread is involved. it idles on an event until a press
+        var voice = new Thread(VoiceLoop);
+        voice.SetApartmentState(ApartmentState.MTA);
+        voice.IsBackground = true;
+        voice.Start();
+
         using (var proc = Process.GetCurrentProcess())
         using (var mod = proc.MainModule)
             SetWindowsHookEx(WH_KEYBOARD_LL, hookProc, GetModuleHandle(mod.ModuleName), 0);
@@ -114,6 +130,7 @@ static class HudHelper
             try {
                 switch (cmd) {
                     case "capture": capture = arg == "1"; break;
+                    case "ptt": SetPushToTalk(arg); break;
                     case "media": Media(arg); break;
                     case "seek": Seek(double.Parse(arg, CultureInfo.InvariantCulture)); break;
                     case "clipset": {
@@ -310,6 +327,189 @@ static class HudHelper
         keybd_event(vk, 0, 1 | 2 /*KEYUP*/, UIntPtr.Zero);
     }
 
+    // ------------------------------------------------------------ voice notes
+    // capture choice: wasapi through hand-written com interop, not waveIn. shared mode with
+    // AUTOCONVERTPCM lets the audio engine resample the device's mix format (usually 48 khz
+    // float stereo) to the 16 khz mono 16-bit pcm whisper wants, so there is no resampler
+    // here. only the vtable prefixes that are called are declared: com dispatch is by slot,
+    // so the order below must match the sdk headers (mmdeviceapi.h, audioclient.h) exactly.
+    static volatile uint pttVk = 0;           // 0 = push-to-talk off (the default)
+    static volatile int pttMods = 0;          // ctrl=1 alt=2 shift=4, matched exactly on press
+    static volatile bool pttAnywhere = false; // false = only while the desktop is foreground
+    static volatile int pttMaxSeconds = 60;
+    static volatile bool pttHeld = false;
+    static readonly AutoResetEvent pttSignal = new AutoResetEvent(false);
+    const int MIN_TAKE_MS = 300;              // shorter = an accidental tap, nothing is written
+
+    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMMDeviceEnumerator {
+        void EnumAudioEndpoints(int dataFlow, int stateMask, out IntPtr devices); // unused, keeps the slot
+        void GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice device);
+    }
+
+    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMMDevice {
+        void Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
+    }
+
+    [ComImport, Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioClient {
+        void Initialize(int shareMode, uint streamFlags, long bufferDuration, long periodicity, IntPtr format, IntPtr sessionGuid);
+        void GetBufferSize(out uint frames);
+        void GetStreamLatency(out long latency);
+        void GetCurrentPadding(out uint padding);
+        [PreserveSig] int IsFormatSupported(int shareMode, IntPtr format, IntPtr closest);
+        void GetMixFormat(out IntPtr format);
+        void GetDevicePeriod(out long defaultPeriod, out long minimumPeriod);
+        void Start();
+        void Stop();
+        void Reset();
+        void SetEventHandle(IntPtr handle);
+        void GetService(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object service);
+    }
+
+    [ComImport, Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioCaptureClient {
+        [PreserveSig] int GetBuffer(out IntPtr data, out uint frames, out uint flags, out ulong devicePosition, out ulong qpcPosition);
+        void ReleaseBuffer(uint frames);
+        void GetNextPacketSize(out uint frames);
+    }
+
+    static readonly Guid CLSID_MMDeviceEnumerator = new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E");
+    static Guid IID_IAudioClient = new Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2");
+    static Guid IID_IAudioCaptureClient = new Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317");
+    const int SAMPLE_RATE = 16000;
+    const uint AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM = 0x80000000, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY = 0x08000000;
+    const uint AUDCLNT_BUFFERFLAGS_SILENT = 0x2;
+
+    static int Mods() { return (Down(0x11) ? 1 : 0) | (Down(0x12) ? 2 : 0) | (Down(0x10) ? 4 : 0); }
+
+    // "ptt <vk> <mods> <anywhere> <maxSeconds>" arms the chord, "ptt off" disarms it. the vk is
+    // written last so the hook never pairs a new key with the old modifiers
+    static void SetPushToTalk(string arg)
+    {
+        var p = arg.Split(' ');
+        if (p.Length < 4 || p[0] == "off") { pttVk = 0; pttHeld = false; pttSignal.Set(); return; }
+        uint vk = uint.Parse(p[0], CultureInfo.InvariantCulture);
+        if (vk == 0 || vk > 0xFE) throw new ArgumentException("ptt: bad virtual key " + p[0]);
+        pttMods = int.Parse(p[1], CultureInfo.InvariantCulture) & 7;
+        pttAnywhere = p[2] == "1";
+        pttMaxSeconds = Math.Max(1, Math.Min(300, int.Parse(p[3], CultureInfo.InvariantCulture)));
+        pttVk = vk;
+    }
+
+    static void VoiceLoop()
+    {
+        while (true) {
+            pttSignal.WaitOne();
+            if (!pttHeld || pttVk == 0) continue; // a release (or a stale signal): nothing to start
+            try { Record(); }
+            catch (COMException e) { Emit("{\"t\":\"voice\",\"phase\":\"error\",\"message\":" + Json(ComMessage(e)) + "}"); }
+            catch (Exception e) { Emit("{\"t\":\"voice\",\"phase\":\"error\",\"message\":" + Json("recording failed: " + e.Message) + "}"); }
+        }
+    }
+
+    // the hresults a user can act on, in words; anything else keeps its code for the log
+    static string ComMessage(COMException e)
+    {
+        switch ((uint)e.ErrorCode) {
+            case 0x80070005: return "microphone access denied: Settings > Privacy & security > Microphone > let desktop apps access your microphone";
+            case 0x80070490: return "no microphone found (set a default recording device in Sound settings)";
+            case 0x88890004: return "the microphone was unplugged or disabled";
+            case 0x8889000A: return "the microphone is in exclusive use by another app";
+            default: return "microphone error 0x" + ((uint)e.ErrorCode).ToString("X8") + ": " + e.Message;
+        }
+    }
+
+    // records the default capture device (the Default Device role Sound settings shows) until
+    // the chord is released or pttMaxSeconds pass, then writes the take as a wav. an error
+    // before any audio throws (reported as phase "error"); otherwise "stop" is always emitted,
+    // so the hud never sits on a "listening" state forever
+    static void Record()
+    {
+        Emit("{\"t\":\"voice\",\"phase\":\"start\"}");
+        var pcm = new MemoryStream();
+        IMMDeviceEnumerator en = null; IMMDevice dev = null; IAudioClient client = null; IAudioCaptureClient cap = null;
+        IntPtr fmt = IntPtr.Zero;
+        bool started = false;
+        try {
+            en = (IMMDeviceEnumerator)Activator.CreateInstance(Type.GetTypeFromCLSID(CLSID_MMDeviceEnumerator));
+            en.GetDefaultAudioEndpoint(1 /* eCapture */, 0 /* eConsole */, out dev);
+            object o;
+            dev.Activate(ref IID_IAudioClient, 0x17 /* CLSCTX_ALL */, IntPtr.Zero, out o);
+            client = (IAudioClient)o;
+
+            // WAVEFORMATEX, 18 bytes: pcm, 1 channel, 16 khz, 16-bit
+            fmt = Marshal.AllocHGlobal(18);
+            Marshal.WriteInt16(fmt, 0, 1);               // wFormatTag = WAVE_FORMAT_PCM
+            Marshal.WriteInt16(fmt, 2, 1);               // nChannels
+            Marshal.WriteInt32(fmt, 4, SAMPLE_RATE);     // nSamplesPerSec
+            Marshal.WriteInt32(fmt, 8, SAMPLE_RATE * 2); // nAvgBytesPerSec
+            Marshal.WriteInt16(fmt, 12, 2);              // nBlockAlign
+            Marshal.WriteInt16(fmt, 14, 16);             // wBitsPerSample
+            Marshal.WriteInt16(fmt, 16, 0);              // cbSize
+            // 1 s engine buffer (100 ns units), drained every 20 ms: slack for a busy machine
+            client.Initialize(0 /* shared */, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 10000000, 0, fmt, IntPtr.Zero);
+            client.GetService(ref IID_IAudioCaptureClient, out o);
+            cap = (IAudioCaptureClient)o;
+            client.Start();
+            started = true;
+
+            var sw = Stopwatch.StartNew();
+            var limit = TimeSpan.FromSeconds(pttMaxSeconds);
+            while (pttHeld && pttVk != 0 && sw.Elapsed < limit) {
+                Thread.Sleep(20);
+                Drain(cap, pcm);
+            }
+            Drain(cap, pcm); // whatever arrived between the last poll and the release
+        } finally {
+            if (started) { try { client.Stop(); } catch { } }
+            if (fmt != IntPtr.Zero) Marshal.FreeHGlobal(fmt);
+            foreach (object c in new object[] { cap, client, dev, en }) if (c != null) Marshal.ReleaseComObject(c);
+        }
+
+        long ms = pcm.Length * 1000 / (SAMPLE_RATE * 2);
+        string path = "";
+        if (ms >= MIN_TAKE_MS) {
+            path = Path.Combine(Path.GetTempPath(), "hud-voice-" + DateTime.Now.Ticks.ToString(CultureInfo.InvariantCulture) + ".wav");
+            WriteWav(path, pcm);
+        }
+        Emit("{\"t\":\"voice\",\"phase\":\"stop\",\"path\":" + Json(path) + ",\"ms\":" + ms + "}");
+    }
+
+    // copies every packet the engine has queued; a silent packet carries no data and is
+    // written as zeros so the pauses in the speech are kept
+    static void Drain(IAudioCaptureClient cap, MemoryStream pcm)
+    {
+        uint packet;
+        cap.GetNextPacketSize(out packet);
+        while (packet > 0) {
+            IntPtr data; uint frames, flags; ulong devPos, qpcPos;
+            int hr = cap.GetBuffer(out data, out frames, out flags, out devPos, out qpcPos);
+            if (hr < 0) Marshal.ThrowExceptionForHR(hr);
+            var bytes = new byte[frames * 2];
+            if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) == 0 && frames > 0) Marshal.Copy(data, bytes, 0, bytes.Length);
+            pcm.Write(bytes, 0, bytes.Length);
+            cap.ReleaseBuffer(frames);
+            cap.GetNextPacketSize(out packet);
+        }
+    }
+
+    // canonical 44-byte riff header + the samples: what whisper-server reads without --convert
+    static void WriteWav(string path, MemoryStream pcm)
+    {
+        using (var f = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
+        using (var w = new BinaryWriter(f)) {
+            int len = (int)pcm.Length;
+            w.Write(Encoding.ASCII.GetBytes("RIFF")); w.Write(36 + len); w.Write(Encoding.ASCII.GetBytes("WAVE"));
+            w.Write(Encoding.ASCII.GetBytes("fmt ")); w.Write(16); w.Write((short)1); w.Write((short)1);
+            w.Write(SAMPLE_RATE); w.Write(SAMPLE_RATE * 2); w.Write((short)2); w.Write((short)16);
+            w.Write(Encoding.ASCII.GetBytes("data")); w.Write(len);
+            w.Flush();
+            pcm.WriteTo(f);
+        }
+    }
+
     static bool DesktopIsForeground()
     {
         var sb = new StringBuilder(64);
@@ -364,6 +564,25 @@ static class HudHelper
             bool isDown = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
             uint vk = k.vkCode & 0xFF;
             bool injected = (k.flags & LLKHF_INJECTED) != 0;
+
+            // push-to-talk comes first so the chord is never relayed as a typed key. the hook
+            // only flips a flag and signals: recording runs on the voice thread, since a
+            // low-level hook that blocks stalls every keyboard on the machine
+            if (pttVk != 0 && vk == pttVk && !injected) {
+                if (isDown) {
+                    if (pttHeld) return (IntPtr)1; // auto-repeat while held
+                    if (Mods() == pttMods && (pttAnywhere || DesktopIsForeground())) {
+                        pttHeld = true;
+                        pttSignal.Set();
+                        return (IntPtr)1;
+                    }
+                } else if (pttHeld) {
+                    // released: stop on the key itself, whatever the modifiers did meanwhile
+                    pttHeld = false;
+                    pttSignal.Set();
+                    return (IntPtr)1;
+                }
+            }
 
             if (!isDown) {
                 // Swallow the key-up of anything whose key-down we swallowed.

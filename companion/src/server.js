@@ -15,6 +15,7 @@ import { GitHub } from './github.js';
 import { Llm, LlmError } from './llm.js';
 import { LocalRepos } from './repos.js';
 import { Enricher } from './enrich.js';
+import { Voice, VoiceError } from './voice.js';
 
 const LOG_FILE = path.join(DATA_DIR, 'companion.log');
 function log(msg) {
@@ -42,6 +43,7 @@ const llm = new Llm({ ...cfg.llm, contextTokens: sharedEnrich && cfg.llm.enrich.
 const repos = new LocalRepos(cfg.github.repoRoots, log);
 const enrichLlm = sharedEnrich ? llm : new Llm({ ...cfg.llm, ...cfg.llm.enrich }, log);
 const enricher = new Enricher(cfg.llm.enrich, enrichLlm, repos, log);
+const voice = new Voice(cfg.voice, log);
 let enriching = false; // one exploration at a time: the server has one slot and the prompt cache is per conversation
 const clients = new Set();
 
@@ -319,6 +321,26 @@ terms.on('exit', (id) => broadcast({ t: 'term.exit', id }));
 terms.on('changed', () => broadcast({ t: 'terms', terms: terms.summary() }));
 // hot keys (the focus chord, relayed while nothing is captured) go to every wallpaper client
 helper.on('key', (k) => { for (const c of clients) if (c.hud.capture || (k.hot && c.hud.role === 'widget')) send(c, { t: 'key', ...k }); });
+// voice notes: the helper reports the push-to-talk take; the transcript goes to the widgets
+// as text for the issues capture box (no keystrokes are synthesised anywhere). phases:
+// recording (chord held), transcribing, text, error. the server loads while the user speaks
+const toWidgets = (msg) => { for (const c of clients) if (c.hud.role === 'widget') send(c, msg); };
+helper.on('voice', async (v) => {
+  if (v.phase === 'start') { voice.warm(); toWidgets({ t: 'voice', phase: 'recording' }); return; }
+  if (v.phase === 'error') { log(`voice: ${v.message}`); toWidgets({ t: 'voice', phase: 'error', message: v.message }); return; }
+  if (v.phase !== 'stop') return;
+  if (!v.path) { toWidgets({ t: 'voice', phase: 'error', message: 'too short — hold the chord while you speak' }); return; }
+  toWidgets({ t: 'voice', phase: 'transcribing' });
+  try {
+    const t0 = Date.now();
+    const text = await voice.transcribe(v.path);
+    log(`voice: ${v.ms} ms of audio transcribed in ${Date.now() - t0} ms`);
+    toWidgets({ t: 'voice', phase: 'text', text });
+  } catch (e) {
+    log(`voice: ${e.message}`);
+    toWidgets({ t: 'voice', phase: 'error', message: e instanceof VoiceError ? e.message : 'transcription failed (see data/companion.log)' });
+  }
+});
 helper.on('foreground', (desktop) => broadcast({ t: 'foreground', desktop }));
 // label last: nothing in the payload may override the message type the wallpaper dispatches on
 helper.on('media', (np) => broadcast({ ...np, t: 'nowplaying' }));
@@ -347,6 +369,8 @@ calendar.on('changed', (events) => broadcast({ t: 'events', events }));
 server.listen(cfg.port, '127.0.0.1', () => {
   log(`desktop-hud companion on http://127.0.0.1:${cfg.port}`);
   fs.writeFileSync(path.join(DATA_DIR, 'companion.pid'), String(process.pid));
+  voice.init();
+  helper.setPushToTalk(voice.helperCommand); // before start: the chord goes out with the first spawn
   helper.start();
   notifs.start();
   calendar.start();
@@ -359,6 +383,7 @@ function shutdown() {
   store.flush();
   helper.stop();
   llm.stop();
+  voice.stop();
   if (enrichLlm !== llm) enrichLlm.stop();
   terms.killAll();
   process.exit(0);

@@ -301,9 +301,8 @@ count as Q4_K_M for 160 MiB more VRAM); the prompt is
 `companion/prompts/issue-draft.system.md` and
 `node companion/tools/issue-draft-bench.mjs <model.gguf> [--sampling '{"temperature":0.7}']`
 scores a model, prompt or sampling change against the fixture set (the shipped setup gets
-25/30 exact label sets; how the choice was made is in `docs/research/`). Voice input is not part of this: Windows voice typing
-(Win+H) cannot type into a wallpaper, so that is a separate follow-up with local
-speech-to-text.
+25/30 exact label sets; how the choice was made is in `docs/research/`). Windows voice typing (Win+H) cannot type into a wallpaper; dictating a
+note goes through the push-to-talk chord instead (see **Voice notes** below).
 
 ### Code-grounded drafts
 
@@ -351,6 +350,52 @@ checkout, and `node companion/tools/issue-enrich-bench.mjs <model.gguf>` scores 
 or prompt change and writes every enriched body to `companion/data/bench/` for reading.
 The model's causes are leads to check, not diagnoses: it reads the guard it is looking at
 correctly most of the time, and the confidence it reports is worth reading.
+
+### Voice notes
+
+Hold a push-to-talk chord, say the note, release: the sentence lands in the Issues
+capture box (the body field when the drafting model is off) and Enter → draft →
+Ctrl+Enter works as if you had typed it. Everything stays on the machine: `HudHelper`
+records the default microphone while the chord is held (WASAPI, 16 kHz mono) and the
+companion transcribes the take with a local [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
+`whisper-server` (MIT). The chord is one more case in the helper's existing keyboard hook
+and is **off until you set one**. Nothing is downloaded for this, by `install.ps1` or
+otherwise; set it up by hand:
+
+1. From a [whisper.cpp release](https://github.com/ggml-org/whisper.cpp/releases), take
+   the Windows CUDA x64 zip (`whisper-cublas-…-bin-x64.zip`; the CPU zip also works, set
+   `"gpu": false`) and extract `whisper-server.exe` **with the DLLs next to it** into
+   `companion/runtime/whisper/`.
+2. Put a ggml model in `companion/models/`: `ggml-small.en.bin` (466 MB, the default) or
+   `ggml-large-v3-turbo.bin` (1.6 GB, better on jargon), both from
+   [ggerganov/whisper.cpp on Hugging Face](https://huggingface.co/ggerganov/whisper.cpp/tree/main).
+3. Set a chord in `companion/config.json`, then run `install.ps1 -Restart` when it suits
+   you (it ends the terminal sessions): that recompiles `HudHelper.exe` with the chord
+   support and the companion reads the chord at startup.
+
+```json
+{
+  "voice": {
+    "chord": "ctrl+shift+space",
+    "model": "models/ggml-small.en.bin"
+  }
+}
+```
+
+Other keys, all optional: `server` (default `runtime/whisper/whisper-server.exe`),
+`anywhere` (default `false`: like Ctrl+\`, the chord only works while the desktop is the
+foreground window; `true` makes it global), `maxSeconds` (60, a take stops there),
+`idleSeconds` (300: the server is killed after that long without a note, so the model's
+VRAM goes back to games; the next press starts it again while you speak), `language`
+(`"en"`; `"auto"` only with a multilingual model), `threads` (4), `gpu` (`true`) and
+`port` (17868). A chord is `ctrl`/`alt`/`shift` plus one key (a-z, 0-9, f1-f24, space,
+pause, scrolllock, insert, home, end, pageup, pagedown, backquote, numpad0-9); a spare key
+such as `f13` or `pause` works alone. Win combinations are refused (Windows owns them),
+and chords with Alt can flash the menu bar of the app in front when Alt is released, so
+Ctrl+Shift is the better pair. Windows must let desktop apps use the microphone
+(Settings → Privacy & security → Microphone). A missing binary or model, a denied or
+missing microphone, or a take under 0.3 s shows up as a notice in the Issues status line;
+the recording is a temp WAV deleted right after transcription.
 
 ## Other config (`companion/config.json`)
 
