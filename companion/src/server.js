@@ -89,6 +89,7 @@ function snapshot() {
     notifClearedAt: store.data.notifClearedAt,
     layout: store.data.layout,
     ui: store.data.ui,
+    settings: store.data.settings, // the in-hud settings panel's overrides (wallpaper/js/settings.js)
     nowPlaying: helper.nowPlaying,
     art: helper.art,
     notifs: notifs.items,
@@ -201,6 +202,24 @@ wss.on('connection', (ws) => {
         }
         break;
       case 'calendar.refresh': calendar.refresh(); break;
+      // renders the background as a still and makes it the windows lock screen picture. the
+      // store is flushed first so the tool reads the panel's latest values; the tool itself
+      // (tools/set-lockscreen.mjs) does the rendering and the windows call, so it works from a
+      // shell as well, and the reply carries its last line as the error when it fails
+      case 'lockscreen.set': {
+        store.flush();
+        const r = await new Promise((resolve) => {
+          const p = spawn(process.execPath, [path.join(ROOT, 'tools', 'set-lockscreen.mjs')], { cwd: ROOT, windowsHide: true, env: cleanEnv() });
+          let out = '';
+          p.stdout.on('data', (d) => { out += d; });
+          p.stderr.on('data', (d) => { out += d; });
+          p.on('error', (e) => resolve({ ok: false, out: e.message }));
+          p.on('close', (code) => resolve({ ok: code === 0, out }));
+        });
+        log(`lockscreen: ${r.ok ? 'updated' : 'failed'} ${r.out.trim().split(/\r?\n/).pop() || ''}`);
+        send(ws, r.ok ? { t: 'lockscreen.set', reqId: m.reqId, ok: true } : { t: 'lockscreen.set', reqId: m.reqId, error: r.out.trim().split(/\r?\n/).pop() || 'failed' });
+        break;
+      }
       case 'notif.open': send(ws, { t: 'notif.opened', reqId: m.reqId, ok: await notifs.open(m.id) }); break;
       // github: every reply carries reqId; failures go back as text for the widget to show
       case 'gh.repos':

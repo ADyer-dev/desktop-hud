@@ -139,6 +139,7 @@
   <nav id="dock">
     <button id="dock-lock">Lock layout</button>
     <button id="dock-reset">Reset layout</button>
+    <button id="dock-settings" title="Every wallpaper property, editable here (also outside Wallpaper Engine)">Settings</button>
   </nav>
 
   <div id="status" class="status hidden"></div>
@@ -150,6 +151,8 @@
   <script src="config.js"></script>
   <script src="js/core.js"></script>
   <script src="js/input.js"></script>
+  <!-- settings.js owns the property schema and must load before any widget reads HUD.props -->
+  <script src="js/settings.js"></script>
   <script src="js/scene.js"></script>
   <script src="js/windows.js"></script>
   <script src="js/clock.js"></script>

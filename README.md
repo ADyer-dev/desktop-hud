@@ -52,8 +52,9 @@ Then in Wallpaper Engine:
 3. Settings → **General**: make sure *media integration* is on (for now playing).
 4. Hide desktop icons (right-click desktop → View → *Show desktop icons*) – they sit on
    top of the wallpaper and eat clicks. Or keep them and move widgets out of their way.
-5. Tweak in the wallpaper's properties panel: theme options (colored / earring / motion /
-   sound responsive / brightness), or a custom image/video instead, panel opacity, UI scale,
+5. Tweak in the wallpaper's properties panel, or in the HUD's own **Settings** (dock →
+   *Settings*, see below): theme options (colored / earring / motion / sound responsive /
+   glitch / brightness), or a custom image/video instead, panel opacity, UI scale,
    terminal font size, 12/24h, seconds, and per-widget toggles.
 
 ### Dark Girl theme (local only)
@@ -70,7 +71,8 @@ The scene's effects are rebuilt in WebGL (`wallpaper/js/scene.js`): gradient bac
 portrait + earring layers, slow cloud-motion drift, and chromatic aberration +
 brightness pulse driven by WE's audio spectrum. The glitch reacts to *beats* (bass spiking
 above its running average), not loudness, so sustained loud music stays clean; strength is
-the **Theme: glitch intensity** slider (default 25%, 0 turns it off). The Anurati day name / Quicksand date / Lemon
+the **Theme: glitch intensity** slider (default 25%, 0 turns it off), in WE's panel or the
+HUD's own Settings. The Anurati day name / Quicksand date / Lemon
 Milk now-playing typography is the scene's own. Not recreated: iris movement.
 
 ### Calendar
@@ -107,7 +109,31 @@ them anywhere (a dashed outline shows on hover). Now-playing sits under the port
 as an overlay (song, artist, visualizer, click-to-seek line; controls on hover); the
 *Now playing: panel style* property switches it to a glass panel with album art instead. Positions snap to an 8px grid and are saved
 in the companion as screen fractions. Hover the bottom-centre edge of the screen for the dock:
-**Lock layout** (prevents accidental drags) and **Reset layout**.
+**Lock layout** (prevents accidental drags), **Reset layout** and **Settings**.
+
+**Settings.** Every wallpaper property (the same list as Wallpaper Engine's properties panel:
+theme, glitch intensity, brightness, custom background, accent, opacity, scale, terminal font,
+clock, widget toggles), editable from the wallpaper itself, so nothing depends on WE's panel
+when the page is opened through the companion or the WE copy has drifted from this folder.
+Changes apply at once and are saved in the companion (`settings` in `store.json`, mirrored to
+the page's localStorage so they hold even while the running companion predates the key). A
+value set here **overrides** WE's panel for that property; ● marks an override, ↺ per row or
+*Reset all* drops them and WE / `project.json` applies again. The glitch row's **Test** fires
+one synthetic beat so the strength can be judged without music (outside WE there is no audio
+feed, so the glitch never fires on its own there). The custom image/video rows are path boxes
+(absolute, or relative to `wallpaper/`) since a wallpaper cannot browse the disk. The schema
+lives in `wallpaper/js/settings.js`; `node companion/tools/check-props.mjs` fails when it and
+`project.json` disagree.
+
+**Lock screen.** *Set as lock screen* at the bottom of Settings renders the background as it
+looks right now (theme options, brightness, dim; no widgets, motion or glitch) at the primary
+monitor's resolution and makes it the Windows lock screen picture. Windows draws its own clock,
+day name and date over it; Windows Spotlight and the lock-screen tips overlay are switched off
+so the picture stays. It is per-user (WinRT `LockScreen.SetImageFileAsync`, no admin, Home
+edition is fine) and works from a shell too: `node companion/tools/set-lockscreen.mjs`
+(`--size WxH`, `--render-only`). The still is the wallpaper page opened in a headless Edge or
+Chrome with `?still=1`, served from a throwaway loopback port (WebGL cannot read `file://`
+textures); the picture is written to `companion/data/lockscreen.png`.
 
 **Terminals.** Each terminal is a tab, Git Bash (`❯_`) or Windows PowerShell (`PS`):
 `+ Bash` / `+ PS`, double-click empty tab-bar space (Bash), Ctrl+Shift+T / Ctrl+Shift+P.

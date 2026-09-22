@@ -67,29 +67,84 @@ window.HUD = (function () {
     };
   }
 
-  // ------------------------------------------------------------ WE properties
+  // ------------------------------------------------------------ properties
+  // three layers. `base` is what wallpaper engine last sent through its own properties panel
+  // (or, in a plain browser, the project.json defaults below). `overrides` is the hud's own
+  // settings panel (settings.js): persisted in the companion store under `settings` and
+  // mirrored to localStorage, so a value set before the companion knows that key still sticks.
+  // `props` is the merge every widget reads. overrides win over wallpaper engine's panel, so
+  // the hud looks the same whether the page is opened through we or through the companion.
+  const base = {};
+  let overrides = {};
   const props = {};
   const propHandlers = [];
   function onProps(fn) { propHandlers.push(fn); fn(props, Object.keys(props)); }
+  // re-merges the layers and tells the widgets which effective values moved (a we change that
+  // the panel overrides is therefore silent, which is the point of an override)
+  function recompute() {
+    const next = { ...base, ...overrides };
+    const changed = [];
+    for (const k of new Set([...Object.keys(props), ...Object.keys(next)])) {
+      if (props[k] === next[k]) continue;
+      changed.push(k);
+      if (k in next) props[k] = next[k]; else delete props[k];
+    }
+    if (changed.length) propHandlers.forEach((fn) => fn(props, changed));
+  }
   window.wallpaperPropertyListener = {
     applyUserProperties(p) {
-      const changed = [];
-      for (const [k, v] of Object.entries(p)) { props[k] = v.value; changed.push(k); }
-      propHandlers.forEach((fn) => fn(props, changed));
+      for (const [k, v] of Object.entries(p)) base[k] = v.value;
+      recompute();
     },
   };
-  // Defaults for running in a normal browser (from project.json).
-  const DEFAULTS = {
-    schemecolor: '0.92 0.92 0.92', use_theme: true, theme_colored: false, theme_earring: true, theme_motion: true,
-    theme_audio: true, theme_glitch: 25, theme_brightness: 100,
-    background_image: '', background_video: '', background_dim: 0, background_blur: 0,
-    panel_opacity: 80, ui_scale: 100, terminal_font_size: 15, terminal_hints: 'contextual',
-    clock_24h: false, clock_seconds: false, media_panel: false, show_clock: true, show_calendar: true, show_media: true,
-    show_todo: true, show_notifications: true, show_terminal: true,
+  // Defaults for running in a normal browser. Mirrors project.json: settings.js owns the full
+  // schema (labels, ranges, options) and derives these from it, so the two cannot drift.
+  const DEFAULTS = {};
+  function defineDefaults(d) { Object.assign(DEFAULTS, d); Object.assign(base, d); Object.assign(props, d); }
+
+  // still mode (?still=1, used by companion/tools/set-lockscreen.mjs): background only and
+  // frozen. that page never talks to the companion, so the panel's saved values arrive in
+  // the url (?props=<json>) instead of through the store.
+  const still = query.get('still') === '1';
+  if (still) document.documentElement.classList.add('still');
+  function applyStillProps() {
+    let fromUrl = {};
+    try { fromUrl = JSON.parse(query.get('props') || '{}'); } catch { /* a bad query falls back to the defaults */ }
+    Object.assign(base, fromUrl, { theme_motion: false, theme_audio: false });
+    Object.assign(props, base);
+  }
+
+  const LS_KEY = 'hud.settings';
+  const saveLocal = () => { try { localStorage.setItem(LS_KEY, JSON.stringify(overrides)); } catch { /* private mode, we cache reset: the store copy remains */ } };
+  function setOverrides(next, persist) {
+    overrides = next && typeof next === 'object' ? { ...next } : {};
+    // keys the hud no longer knows are dropped, so a stale store entry cannot wedge a widget
+    for (const k of Object.keys(overrides)) if (!(k in DEFAULTS)) delete overrides[k];
+    if (persist) { send({ t: 'store.set', key: 'settings', value: overrides }); saveLocal(); }
+    recompute();
+  }
+  const settings = {
+    get: () => ({ ...overrides }),
+    base: (k) => base[k],
+    defaults: DEFAULTS,
+    defineDefaults,
+    set(k, v) { setOverrides({ ...overrides, [k]: v }, true); },
+    reset(k) { const n = { ...overrides }; delete n[k]; setOverrides(n, true); },
+    resetAll() { setOverrides({}, true); },
+    // called by settings.js once the schema (and so DEFAULTS) is known
+    load() {
+      if (still) { applyStillProps(); return; }
+      try { setOverrides(JSON.parse(localStorage.getItem(LS_KEY) || '{}'), false); } catch { /* nothing saved yet */ }
+      // the companion's copy wins once it arrives. an old companion that does not know the key
+      // sends nothing, and the localStorage copy stays in force
+      on('state', (m) => { if (m.settings && typeof m.settings === 'object') { setOverrides(m.settings, false); saveLocal(); } });
+      on('store', (m) => { if (m.key === 'settings') setOverrides(m.value, false); });
+      // on connect, push the local copy so a companion that gained the key after the fact catches up
+      on('connected', () => { if (Object.keys(overrides).length) send({ t: 'store.set', key: 'settings', value: overrides }); });
+    },
   };
-  Object.assign(props, DEFAULTS);
 
   const inWallpaperEngine = () => typeof window.wallpaperRegisterMediaPropertiesListener === 'function';
 
-  return { $, $$, h, uid, on, send, request, ui, connect, onProps, props, isConnected: () => connected, inWallpaperEngine };
+  return { $, $$, h, uid, on, send, request, ui, connect, onProps, props, settings, still, isConnected: () => connected, inWallpaperEngine };
 })();
