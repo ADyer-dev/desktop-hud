@@ -71,6 +71,8 @@
     { "in": "draw the spire: the toolbar tooltip says right click even when i rebound it, low prio", "repo": "ADyer-dev/sts2-draw-the-spire", "want": ["bug", "ui", "priority:low"], "type": "bug" },
     { "in": "draw the spire: canvas should persist drawings between rooms", "repo": "ADyer-dev/sts2-draw-the-spire", "want": ["feature"], "type": "feature" },
     { "in": "draw the spire: undo shortcut doesnt work while a card is being dragged", "repo": "ADyer-dev/sts2-draw-the-spire", "want": ["bug", "combat-canvas"], "type": "bug" },
+    { "in": "sts2-spire-qol enhancement: show a small icon on cards that will exhaust", "repo": "ADyer-dev/sts2-spire-qol", "want": ["feature"], "type": "feature" },
+    { "in": "for the spire qol mod, remember which stats tab i had open last run", "repo": "ADyer-dev/sts2-spire-qol", "want": ["feature"], "type": "feature" },
     { "in": "the hud parallax should pause when a fullscreen game is running", "repo": "ADyer-dev/desktop-hud", "want": ["enhancement"], "type": "feature" },
     { "in": "wallpaper stops responding to keys after sleep until i click twice", "repo": "ADyer-dev/desktop-hud", "want": ["bug"], "type": "bug" }
   ]
