@@ -106,17 +106,23 @@ HUD.windows = (function () {
   // scrollable ancestor is scrolled by hand. with none under the pointer, a window may name the
   // box that should scroll anyway (data-wheel, e.g. the calendar's agenda when wheeling over the
   // month grid). xterm is left alone: it scrolls its own scrollback or forwards mouse reports.
-  function scrollable(el) {
+  // a box already at its end in the wheel's direction is skipped, the way a browser chains the
+  // scroll outwards: a long textarea or picker list inside a scrolling tab (the issues tab's
+  // description) would otherwise swallow the wheel once it hit its end and the tab never moved.
+  const canScroll = (n, dy) => (dy > 0 ? n.scrollHeight - n.clientHeight - n.scrollTop > 1 : n.scrollTop > 0);
+  function scrollable(el, dy) {
     for (let n = el; n && n !== document.body; n = n.parentElement) {
-      if (n.scrollHeight <= n.clientHeight + 1) continue;
+      if (n.scrollHeight <= n.clientHeight + 1 || !canScroll(n, dy)) continue;
       const oy = getComputedStyle(n).overflowY;
       if (oy === 'auto' || oy === 'scroll') return n;
     }
     return null;
   }
+  // the window's named fallback box; only a visible one, since tabbed widgets hide the rest
+  const wheelBox = (win, dy) => [...(win?.querySelectorAll('[data-wheel]') || [])].find((b) => b.offsetParent && canScroll(b, dy));
   document.addEventListener('wheel', (e) => {
     if (!e.deltaY || e.defaultPrevented || !(e.target instanceof Element) || e.target.closest('.xterm')) return;
-    const box = scrollable(e.target) || e.target.closest('.win')?.querySelector('[data-wheel]');
+    const box = scrollable(e.target, e.deltaY) || wheelBox(e.target.closest('.win'), e.deltaY);
     if (!box) return;
     e.preventDefault();
     // deltaMode 0 = pixels, 1 = lines, 2 = pages; touchpads send small pixel deltas
