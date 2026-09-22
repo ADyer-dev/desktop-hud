@@ -245,6 +245,8 @@ wss.on('connection', (ws) => {
         break;
       }
       case 'notif.open': send(ws, { t: 'notif.opened', reqId: m.reqId, ok: await notifs.open(m.id) }); break;
+      // calendar: a click on a meeting opens its google meet. the widget sends only the event id
+      case 'cal.open': send(ws, { t: 'cal.opened', reqId: m.reqId, ok: calendar.open(m.id) }); break;
       // github: every reply carries reqId; failures go back as text for the widget to show
       case 'gh.repos':
         try { send(ws, { t: 'gh.repos', reqId: m.reqId, repos: await github.repos(!!m.refresh) }); }

@@ -154,6 +154,14 @@ textarea.hud-input.autogrow { max-height: calc(132px * var(--scale)); line-heigh
 .agenda-item.now .agenda-title { color: #fff; font-weight: 600; }
 .agenda-item.past { opacity: .4; }
 .agenda-loc { display: block; color: var(--text-faint); font-size: .88em; }
+/* a meeting with a google meet link: the row opens the call on click and carries a small tag */
+.agenda-item.meet { cursor: pointer; margin: 0 -.4em; padding-left: .4em; padding-right: .4em; border-radius: 6px; transition: background .15s; }
+.agenda-item.meet:hover { background: rgb(255 255 255 / .05); }
+.agenda-item.meet:hover .agenda-title { color: var(--text); }
+.agenda-item.opening { opacity: .55; }
+.agenda-item.nope { animation: nope .4s; } /* keyframes: notifications section */
+.agenda-meet { display: inline-block; margin-left: .55em; padding: .05em .45em; vertical-align: .1em; font-family: var(--font-label); font-size: .6em; letter-spacing: .14em; text-transform: uppercase; color: var(--text-dim); border: 1px solid rgb(var(--accent-rgb) / .3); border-radius: 4px; }
+.agenda-item.now .agenda-meet { color: #fff; border-color: rgb(var(--accent-rgb) / .6); }
 
 /* ---------------------------------------------------------------- terminal */
 #w-terminal { background: rgb(6 6 7 / min(.96, calc(var(--panel-alpha) + .1))); }
