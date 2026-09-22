@@ -121,8 +121,11 @@ value set here **overrides** WE's panel for that property; ● marks an override
 *Reset all* drops them and WE / `project.json` applies again. The glitch row's **Test** fires
 one synthetic beat so the strength can be judged without music (outside WE there is no audio
 feed, so the glitch never fires on its own there). The custom image/video rows are path boxes
-(absolute, or relative to `wallpaper/`) since a wallpaper cannot browse the disk. The schema
-lives in `wallpaper/js/settings.js`; `node companion/tools/check-props.mjs` fails when it and
+(absolute, or relative to `wallpaper/`) since a wallpaper cannot browse the disk. Combo
+properties are a row of buttons, not a dropdown: a `<select>` that becomes visible crashes
+the renderer of Wallpaper Engine's Chromium (the desktop turns into a
+STATUS_ILLEGAL_INSTRUCTION error page until the wallpaper is re-applied), so nothing in the
+wallpaper may use one. The schema lives in `wallpaper/js/settings.js`; `node companion/tools/check-props.mjs` fails when it and
 `project.json` disagree.
 
 **Lock screen.** *Set as lock screen* at the bottom of Settings renders the background as it
