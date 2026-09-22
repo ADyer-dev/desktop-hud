@@ -523,9 +523,9 @@ HUD.issues = (function () {
     const el = llmAvailable() ? els().note : els().body;
     el.value = el.value.trim() ? `${el.value.replace(/\s+$/, '')} ${m.text}` : m.text;
     el.dispatchEvent(new Event('input', { bubbles: true })); // saves the draft and autogrows
-    const owner = HUD.input.active();
-    if (!owner || owner.el.contains(el)) el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     el.selectionStart = el.selectionEnd = el.value.length;
+    const owner = HUD.input.active();
+    if (!owner || owner.el.contains(el)) HUD.todo.edit(el);
     status(el === els().note ? 'Voice note added — Enter drafts, Ctrl+Enter files' : 'Voice note added to the body', 'ok');
   }
 
