@@ -17,6 +17,7 @@ const MAX_BODY = 60_000; // github caps bodies at 65536 chars; leave room for th
 const MAX_PER_MINUTE = 10; // a stuck key or a rogue client cannot flood a repo
 const MAX_LABELS = 20;     // per issue; github itself has no hard cap worth reaching
 const MAX_PAGES = 3;       // list endpoints: 300 repos / labels is plenty for one account
+const MAX_STATE_CHECKS = 20; // issues looked up per issueStates() call; the widget keeps far fewer
 
 // carries the http status so callers can tell auth problems (expired pat) from
 // transient ones. status 0 = network/timeout or a local validation failure.
@@ -168,6 +169,32 @@ export class GitHub {
     } finally {
       this.inflight = false;
     }
+  }
+
+  // open/closed state of issues the widget filed, so its recently filed list can drop the
+  // ones already dealt with. takes [{ repo, number }] and resolves [{ repo, number, state }]
+  // with state "open", "closed" or "gone" (404: deleted, transferred, or the token lost the
+  // repo; either way not worth a card). entries that fail any other way (network, 401, rate
+  // limit) or name a repo outside the allowed list are left out, and the widget keeps them
+  // as they were rather than guessing. looked up in parallel; one call per issue is fine for
+  // the handful the widget remembers, and a list query per repo would need paging by date
+  async issueStates(refs) {
+    if (!this.configured) throw new GitHubError(0, 'no github token configured');
+    const allowed = new Set((await this.repos(false)).map((r) => r.repo));
+    const wanted = (Array.isArray(refs) ? refs : [])
+      .filter((x) => x && validRepo(x.repo) && allowed.has(x.repo) && Number.isInteger(x.number) && x.number > 0 && x.number < 1e9)
+      .slice(0, MAX_STATE_CHECKS);
+    const results = await Promise.all(wanted.map(async ({ repo, number }) => {
+      try {
+        const issue = await this.#api('GET', `/repos/${repo}/issues/${number}`);
+        return { repo, number, state: issue.state === 'closed' ? 'closed' : 'open' };
+      } catch (e) {
+        if (e.status === 404) return { repo, number, state: 'gone' };
+        this.log(`github: state of ${repo}#${number} unknown: ${e.message}`);
+        return null;
+      }
+    }));
+    return results.filter(Boolean);
   }
 
   // opens an issue page in the default browser. the url is pattern-checked and passed as a

@@ -262,6 +262,12 @@ wss.on('connection', (ws) => {
         try { send(ws, { t: 'gh.created', reqId: m.reqId, issue: await github.createIssue(m) }); }
         catch (e) { log(`github: ${e.message}`); send(ws, { t: 'gh.created', reqId: m.reqId, error: e.message, status: e.status || 0 }); }
         break;
+      // which of the widget's recently filed issues are still open; issues.js drops the rest.
+      // the widget sends only { repo, number } pairs and github.js re-validates them
+      case 'gh.states':
+        try { send(ws, { t: 'gh.states', reqId: m.reqId, states: await github.issueStates(m.issues) }); }
+        catch (e) { log(`github: ${e.message}`); send(ws, { t: 'gh.states', reqId: m.reqId, error: e.message, status: e.status || 0 }); }
+        break;
       case 'gh.open': github.open(m.url); break;
       // local model drafts an issue from a one-line note. the repo's labels come from github.js
       // (allowlist + real label list), never from the client; with no repo the note is routed
