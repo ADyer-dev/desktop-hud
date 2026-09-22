@@ -88,7 +88,15 @@ HUD.windows = (function () {
       else place(el, { x: start.r.left, y: start.r.top, w: snap(start.r.width + dx), h: snap(start.r.height + dy) });
       if (kind === 'resize' && el.dataset.win === 'terminal') HUD.terminal.fitAll();
     };
-    const up = () => {
+    const up = (ev) => {
+      // a drag-handle is also a button (e.g. a collapsed widget's icon): after a real move, swallow
+      // the click that follows this mouseup so dropping the icon doesn't also toggle it. the
+      // listener is dropped on the next tick in case no click comes (released off the element).
+      if (kind === 'move' && Math.hypot(ev.clientX - start.mx, ev.clientY - start.my) > 3) {
+        const swallow = (c) => { c.stopPropagation(); c.preventDefault(); };
+        el.addEventListener('click', swallow, { capture: true, once: true });
+        setTimeout(() => el.removeEventListener('click', swallow, { capture: true }), 0);
+      }
       document.removeEventListener('mousemove', move);
       document.removeEventListener('mouseup', up);
       el.classList.remove('dragging', 'resizing');
@@ -162,7 +170,8 @@ HUD.windows = (function () {
         if (e.target.classList.contains('win-resize')) return startDrag(e, el, 'resize');
         const onBar = e.target.closest('.win-bar, .term-hints');
         const frameless = el.classList.contains('frameless');
-        if ((onBar || frameless) && !e.target.closest(INTERACTIVE)) startDrag(e, el, 'move');
+        // .drag-handle: an interactive element that should still move its window (a collapsed icon)
+        if (((onBar || frameless) && !e.target.closest(INTERACTIVE)) || e.target.closest('.drag-handle')) startDrag(e, el, 'move');
       });
     }
     $('#dock-lock').addEventListener('click', () => setLocked(!locked()));

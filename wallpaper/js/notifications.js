@@ -5,6 +5,35 @@ HUD.notifications = (function () {
   const seen = new Set();
   let firstRender = true;
   let selId = null; // keyboard-selected notification, only while the widget has the keyboard
+  // collapsed/expanded and "seen up to" live in the companion's ui store (HUD.ui) so they survive
+  // reloads. the widget defaults to collapsed (a grey bell) until the saved state says otherwise.
+  let expanded = false;
+  let seenAt = 0; // newest notification time the user has had the panel open for
+
+  // the bell's dot: anything shown that arrived after the panel was last open
+  function syncIcon() {
+    const unseen = shown().filter((n) => n.time > seenAt).length;
+    const icon = $('#notif-icon');
+    icon.classList.toggle('unread', unseen > 0);
+    icon.title = unseen ? `${unseen} new notification${unseen === 1 ? '' : 's'}` : 'Notifications';
+  }
+
+  // while the panel is open everything in it counts as seen. HUD.ui.set skips unchanged values,
+  // so calling this on every render doesn't spam the store.
+  function markSeen() {
+    if (!expanded) return;
+    const newest = shown().reduce((t, n) => Math.max(t, n.time), 0);
+    if (newest > seenAt) { seenAt = newest; HUD.ui.set('notifSeenAt', seenAt); }
+  }
+
+  function setExpanded(on, save = true) {
+    expanded = on;
+    $('#w-notifications').classList.toggle('collapsed', !on);
+    if (save) HUD.ui.set('notifOpen', on);
+    if (!on && HUD.input.active() && HUD.input.active().el === $('#w-notifications')) HUD.input.blur();
+    markSeen();
+    syncIcon();
+  }
 
   // opens what the notification points at. only the id is sent: the companion maps it to the
   // toast's own deep link (slack, signal: the exact conversation) or, failing that, to the app,
@@ -53,9 +82,15 @@ HUD.notifications = (function () {
     if (!visible.length) list.append(h('li', { class: 'empty' }, 'All caught up'));
     $('#notif-count').textContent = visible.length ? String(visible.length) : '';
     if (items.length) firstRender = false;
+    markSeen();
+    syncIcon();
   }
 
   function start() {
+    // the bell expands in place, the bar's minus collapses back to it (the bell also moves the
+    // window when dragged; windows.js swallows the click after a drag)
+    $('#notif-icon').addEventListener('click', () => setExpanded(true));
+    $('#notif-collapse').addEventListener('click', () => setExpanded(false));
     $('#notif-clear').addEventListener('click', () => {
       clearedAt = Date.now();
       HUD.send({ t: 'store.set', key: 'notifClearedAt', value: clearedAt });
@@ -64,7 +99,8 @@ HUD.notifications = (function () {
     // keyboard: ctrl+` reaches the widget, up/down pick a notification, enter opens it
     HUD.input.register({
       el: $('#w-notifications'),
-      onFocus: () => { const v = shown(); select(v.some((n) => n.id === selId) ? selId : v[0] ? v[0].id : null); },
+      // ctrl+` landing on the collapsed bell means the user wants the list: open it
+      onFocus: () => { if (!expanded) setExpanded(true); const v = shown(); select(v.some((n) => n.id === selId) ? selId : v[0] ? v[0].id : null); },
       onBlur: () => select(null),
       onKey,
     });
@@ -72,6 +108,7 @@ HUD.notifications = (function () {
       const v = shown();
       const i = v.findIndex((n) => n.id === selId);
       if (k.vk === 27) { HUD.input.blur(); return; }
+      if (!expanded) return; // collapsed: nothing to pick
       if (!v.length) return;
       if (k.vk === 38 || k.vk === 40) select(v[Math.max(0, Math.min(v.length - 1, i + (k.vk === 38 ? -1 : 1)))].id);
       else if (k.vk === 36) select(v[0].id);
@@ -87,7 +124,12 @@ HUD.notifications = (function () {
       onKey({ vk: e.keyCode });
     });
 
-    HUD.on('state', (m) => { items = m.notifs || []; clearedAt = m.notifClearedAt || 0; render(); });
+    HUD.on('state', (m) => {
+      items = m.notifs || []; clearedAt = m.notifClearedAt || 0;
+      seenAt = Number(HUD.ui.get('notifSeenAt')) || 0; // core.js loads HUD.ui before this handler runs
+      setExpanded(HUD.ui.get('notifOpen') === true, false);
+      render();
+    });
     HUD.on('notifs', (m) => { items = m.items; render(); });
     HUD.on('store', (m) => { if (m.key === 'notifClearedAt') { clearedAt = m.value; render(); } });
     setInterval(render, 60000); // refresh relative times
