@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { decideDrop, isShellWindow } from './dock.js';
 import { WebSocketServer } from 'ws';
 import { loadConfig, ROOT, DATA_DIR } from './config.js';
-import { Terminals } from './terminals.js';
+import { Terminals, cleanEnv } from './terminals.js';
 import { Helper } from './helper.js';
 import { Notifications } from './notifications.js';
 import { Calendar } from './calendar.js';
@@ -106,7 +106,9 @@ const WT = path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WindowsApps',
 let widgetRect = null; // terminal widget in screen pixels, reported by the wallpaper
 
 function openAttachWindow(args) {
-  const opts = { detached: true, stdio: 'ignore' };
+  // same scrubbed env as the ptys: new tabs opened inside that windows terminal
+  // window inherit wt.exe's env, so claude markers must not reach it either
+  const opts = { detached: true, stdio: 'ignore', env: cleanEnv() };
   if (fs.existsSync(WT)) spawn(WT, ['-w', 'new', process.execPath, ATTACH, ...args], opts).unref();
   else spawn('cmd.exe', ['/c', 'start', '""', process.execPath, ATTACH, ...args], { ...opts, windowsHide: true }).unref();
 }
