@@ -85,10 +85,15 @@ HUD.settingsPanel = (function () {
         return { control: h('span', { class: 'settings-slider' }, r, readout), read: () => { r.value = Number(HUD.props[field.key]); show(); } };
       }
       case 'combo': {
-        const sel = h('select', { class: 'settings-select no-drag' }, field.options.map((o) => h('option', { value: o.value }, o.label)));
-        sel.value = String(p[field.key]);
-        sel.addEventListener('change', () => HUD.settings.set(field.key, sel.value));
-        return { control: sel, read: () => { sel.value = String(HUD.props[field.key]); } };
+        // a row of buttons, one per option, never a <select>: in wallpaper engine's cef (146, drawn
+        // off-screen) a <select> that becomes visible kills the renderer process on the spot, and
+        // the desktop turns into a STATUS_ILLEGAL_INSTRUCTION error page until the wallpaper is
+        // re-applied (reproduced 2026-09-22, the option list was never even opened). buttons also
+        // suit a mouse-only surface better than a dropdown would
+        const btns = field.options.map((o) => h('button', { class: 'bar-btn settings-seg-btn no-drag', 'data-value': o.value, title: o.label, onclick: () => HUD.settings.set(field.key, o.value) }, o.label));
+        const read = () => { const v = String(HUD.props[field.key]); for (const b of btns) b.classList.toggle('active', b.dataset.value === v); };
+        read();
+        return { control: h('span', { class: 'settings-seg' }, ...btns), read };
       }
       case 'color': {
         const c = h('input', { type: 'color', class: 'settings-color no-drag' });
