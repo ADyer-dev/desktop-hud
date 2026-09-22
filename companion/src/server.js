@@ -13,6 +13,8 @@ import { Calendar } from './calendar.js';
 import { Store } from './store.js';
 import { GitHub } from './github.js';
 import { Llm, LlmError } from './llm.js';
+import { LocalRepos } from './repos.js';
+import { Enricher } from './enrich.js';
 
 const LOG_FILE = path.join(DATA_DIR, 'companion.log');
 function log(msg) {
@@ -31,7 +33,16 @@ const notifs = new Notifications(cfg.notifications, log);
 const calendar = new Calendar(cfg.calendar, log);
 const store = new Store();
 const github = new GitHub(cfg.github, log);
-const llm = new Llm(cfg.llm, log);
+// the code explorer behind the capture box's second stage shares the classifier's server unless
+// llm.enrich.model names a different gguf, then it gets its own llama-server on llm.enrich.port.
+// a shared server is started with the explorer's window: a draft needs 4k tokens, an
+// exploration of a repo map plus eight tool results needs up to 32k
+const sharedEnrich = !cfg.llm.enrich.model || cfg.llm.enrich.model === cfg.llm.model;
+const llm = new Llm({ ...cfg.llm, contextTokens: sharedEnrich && cfg.llm.enrich.enabled ? Math.max(cfg.llm.contextTokens, cfg.llm.enrich.contextTokens) : cfg.llm.contextTokens }, log);
+const repos = new LocalRepos(cfg.github.repoRoots, log);
+const enrichLlm = sharedEnrich ? llm : new Llm({ ...cfg.llm, ...cfg.llm.enrich }, log);
+const enricher = new Enricher(cfg.llm.enrich, enrichLlm, repos, log);
+let enriching = false; // one exploration at a time: the server has one slot and the prompt cache is per conversation
 const clients = new Set();
 
 // ---------------------------------------------------------------- security
@@ -231,8 +242,31 @@ wss.on('connection', (ws) => {
             const candidates = await Promise.all(allowed.map(async (r) => ({ repo: r.repo, hint: hints[r.repo], labels: await github.labels(r.repo, false) })));
             draft = await llm.draft({ note: m.note, candidates });
           }
+          // the wallpaper starts the second stage itself when the repo has a local checkout
+          draft.enrichable = await enricher.available(draft.repo);
           send(ws, { t: 'llm.drafted', reqId: m.reqId, draft });
         } catch (e) { log(`llm: ${e.message}`); send(ws, { t: 'llm.drafted', reqId: m.reqId, error: e.message }); }
+        break;
+      // second stage: explore the repo's checkout and extend the draft body with what the code
+      // shows (enrich.js). progress events name each tool call for the status line; the reply
+      // carries the whole new body, the wallpaper decides how to merge it with edits made
+      // meanwhile. the repo must be one the picker may file into, so the checkout scan can
+      // never be pointed at an arbitrary local folder from the client
+      case 'llm.enrich':
+        try {
+          if (enriching) throw new LlmError('already exploring another note, wait for it to finish');
+          const repo = String(m.repo || '');
+          if (!(await github.repos(false)).some((r) => r.repo === repo)) throw new LlmError('pick a repository from the list first');
+          enriching = true;
+          const t0 = Date.now();
+          const result = await enricher.enrich({
+            repo, note: m.note, draft: m.draft && typeof m.draft === 'object' ? m.draft : {},
+            onProgress: (p) => send(ws, { t: 'llm.enrich.progress', reqId: m.reqId, tool: p.tool, args: p.args, calls: p.calls }),
+          });
+          log(`llm: explored ${repo} in ${result.toolCalls} tool calls, ${Date.now() - t0} ms (${result.confidence})`);
+          send(ws, { t: 'llm.enriched', reqId: m.reqId, body: result.body, where: result.where, confidence: result.confidence, toolCalls: result.toolCalls });
+        } catch (e) { log(`llm: enrich: ${e.message}`); send(ws, { t: 'llm.enriched', reqId: m.reqId, error: e.message }); }
+        finally { enriching = false; }
         break;
     }
   });
@@ -287,12 +321,15 @@ server.listen(cfg.port, '127.0.0.1', () => {
   notifs.start();
   calendar.start();
   llm.start();
+  if (enrichLlm !== llm) enrichLlm.start();
+  if (!enricher.configured) log(`llm: enrich off (${!cfg.llm.enrich.enabled ? 'disabled' : 'prompt or model missing'})`);
 });
 
 function shutdown() {
   store.flush();
   helper.stop();
   llm.stop();
+  if (enrichLlm !== llm) enrichLlm.stop();
   terms.killAll();
   process.exit(0);
 }

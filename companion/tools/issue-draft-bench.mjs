@@ -6,10 +6,13 @@
 //
 //   node tools/issue-draft-bench.mjs <model.gguf> [--server <llama-server.exe>] [--route]
 //                                    [--tag name] [--out dir] [--gpu-layers 99] [--ctx 4096]
+//                                    [--sampling '{"temperature":0}'] [--seed 42]
 //
 //   --server  llama-server.exe to use (default: env HUD_LLAMA_SERVER, then runtime/llama/llama-server.exe)
 //   --route   no repo given: the model picks it from the fixture repos' hints (routing accuracy)
 //   --out     per-case output and summary.jsonl (default: data/bench, not committed)
+//   --sampling json merged over the config default (src/config.js llm.sampling); greedy is
+//             '{"temperature":0}'. --seed fixes the rng so a run repeats (default 42, -1 = random)
 //
 // gate for shipping a change (docs/research/issue-drafting-local-model.md): at least 24/30 exact,
 // 27/30 kind, warm p50 under 1 s.
@@ -18,6 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Llm } from '../src/llm.js';
+import { DEFAULTS } from '../src/config.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -36,10 +40,16 @@ const candidates = Object.entries(fx.repos).map(([repo, v]) => ({ repo, hint: v.
 // used vram in MiB, or -1 without nvidia-smi
 const vram = () => { try { return Number(execSync('nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits').toString().trim()); } catch { return -1; } };
 
+// decoding: the shipped default, overridden per run, with a fixed seed so a run repeats
+const seed = Number(opt('--seed', '42'));
+const sampling = { ...DEFAULTS.llm.sampling, ...JSON.parse(opt('--sampling', '{}')), ...(seed >= 0 ? { seed } : {}) };
 const llm = new Llm({
   enabled: true, server: opt('--server', process.env.HUD_LLAMA_SERVER || path.join(ROOT, 'runtime', 'llama', 'llama-server.exe')),
-  model: path.resolve(model), port: 17870, sleepSeconds: 0, gpuLayers: Number(opt('--gpu-layers', '99')), contextTokens: Number(opt('--ctx', '4096')),
+  model: path.resolve(model), port: 17870, sleepSeconds: 0, gpuLayers: Number(opt('--gpu-layers', '99')), contextTokens: Number(opt('--ctx', String(DEFAULTS.llm.contextTokens))),
+  cpuMoeLayers: Number(opt('--cpu-moe', '0')), // moe models bigger than vram, see config.js
+  sampling,
 }, (msg) => fs.appendFileSync(path.join(OUT, `server-${TAG}.log`), msg + '\n'));
+console.log(`[${TAG}] sampling ${JSON.stringify(sampling)}`);
 
 const vramBefore = vram();
 const t0 = Date.now();
@@ -78,7 +88,7 @@ await new Promise((r) => setTimeout(r, 1500));
 const ok = results.filter((r) => r.out);
 const lat = results.map((r) => r.ms).sort((a, b) => a - b);
 const summary = {
-  tag: TAG, route: ROUTE, coldMs, vramDeltaMiB: vramLoaded - vramBefore, vramAfterKillMiB: vram(),
+  tag: TAG, route: ROUTE, sampling, coldMs, vramDeltaMiB: vramLoaded - vramBefore, vramAfterKillMiB: vram(),
   n: results.length, parsed: ok.length,
   exact: ok.filter((r) => r.exact).length, primary: ok.filter((r) => r.primaryOk).length,
   repoOk: ROUTE ? ok.filter((r) => r.repoOk).length : undefined,
