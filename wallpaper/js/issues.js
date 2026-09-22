@@ -22,6 +22,7 @@ HUD.issues = (function () {
   const { $, $$, h } = HUD;
   const MAX_RECENT = 3;   // recently filed cards kept and shown
   const MAX_SHOWN = 50;   // list rows rendered at once; typing narrows the rest
+  const MAX_FIT = 0.7;    // the auto-sized widget stops at this share of the screen and scrolls
   let repos = null;       // [{ repo, private }] once loaded
   let labels = null;      // [{ name, color, description }] of labelsFor once loaded
   let labelsFor = '';     // the repo the label list belongs to
@@ -407,6 +408,37 @@ HUD.issues = (function () {
     }
   }
 
+  // ---------------------------------------------------------------- auto size
+  // the todo widget takes the issues tab's content height: small with just the capture box,
+  // as tall as the card once a draft is there, small again once it is filed. the other tabs
+  // keep the saved height (windows.js autoHeight never overwrites it). measured by letting the
+  // window size itself (height:auto) for one synchronous layout, so no frame is painted at it
+  let fitQueued = false;
+  function fitSoon() {
+    if (fitQueued) return;
+    fitQueued = true;
+    requestAnimationFrame(() => { fitQueued = false; fit(); });
+  }
+
+  function fit() {
+    const win = $('#w-todo');
+    const tab = $('#gh-form').closest('.tab-body');
+    // another tab (or a hidden widget): back to the saved height
+    if (tab.classList.contains('hidden') || !win.offsetParent) { HUD.windows.autoHeight('todo', null); return; }
+    const st = tab.scrollTop, was = win.style.height;
+    win.style.height = 'auto';
+    let want = win.offsetHeight;
+    // an open repo/label list is absolutely positioned, so it adds nothing to the height: make
+    // room for it, or the tab would clip it
+    const top = win.getBoundingClientRect().top;
+    const pad = parseFloat(getComputedStyle(tab).paddingBottom) || 0;
+    for (const l of $$('#w-todo .gh-repo-list:not(.hidden)')) want = Math.max(want, l.getBoundingClientRect().bottom - top + pad + 2);
+    win.style.height = was;
+    tab.scrollTop = st; // the auto height briefly left nothing to scroll
+    // place() still applies the widget's min height and keeps it on screen
+    HUD.windows.autoHeight('todo', Math.min(Math.ceil(want), Math.round(innerHeight * MAX_FIT)));
+  }
+
   // ---------------------------------------------------------------- keys
   // shared by the relayed (wallpaper engine) and native (browser) paths. returns true when
   // the key was consumed; anything else falls through to normal text editing.
@@ -509,6 +541,14 @@ HUD.issues = (function () {
     HUD.on('disconnected', () => { repos = null; labels = null; labelsFor = ''; });
     // the "2m" on the filed cards would otherwise freeze at the time of the last render
     setInterval(() => { if ($('#gh-recent').offsetParent) renderRecent(); }, 60000);
+    // refit on anything that can change the tab's height: the card and recent list re-rendering,
+    // parts shown or hidden (class), fields auto-growing (style), status text, the tab itself
+    // being shown or hidden. fit() mutates nothing in here, so it cannot retrigger itself
+    new MutationObserver(fitSoon).observe($('#gh-form').closest('.tab-body'),
+      { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style'] });
+    // a new width rewraps the text; after a user resize the height goes back to the content's
+    $('#w-todo').addEventListener('win-resized', fitSoon);
+    window.addEventListener('resize', fitSoon);
     applyState(null, true);
   }
 

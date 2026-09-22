@@ -34,6 +34,10 @@ HUD.windows = (function () {
   let stateLoaded = false;
   let zTop = 10;
   let saveTimer = null;
+  // id -> px height a widget asked for from its own content (autoHeight). it only overrides what
+  // is drawn: the saved rect keeps the user's height, so clearing it restores that size, the same
+  // way a collapsed widget keeps its rect
+  const autoH = {};
 
   const wins = () => $$('.win[data-win]');
   const locked = () => document.body.classList.contains('layout-locked');
@@ -41,7 +45,7 @@ HUD.windows = (function () {
 
   function rectFor(id) {
     const f = layout[id] || DEFAULTS[id] || { x: 0.3, y: 0.3, w: 0.25, h: 0.3 };
-    return { x: f.x * innerWidth, y: f.y * innerHeight, w: f.w * innerWidth, h: f.h * innerHeight, z: f.z };
+    return { x: f.x * innerWidth, y: f.y * innerHeight, w: f.w * innerWidth, h: autoH[id] || f.h * innerHeight, z: f.z };
   }
 
   function place(el, r) {
@@ -63,13 +67,25 @@ HUD.windows = (function () {
   function remember(el) {
     const id = el.dataset.win;
     const r = el.getBoundingClientRect();
+    // a content-driven height is never saved: a move or a width change keeps the user's own height
+    const saved = layout[id] || DEFAULTS[id];
     layout[id] = {
       x: +(r.left / innerWidth).toFixed(4), y: +(r.top / innerHeight).toFixed(4),
-      w: +(r.width / innerWidth).toFixed(4), h: +(r.height / innerHeight).toFixed(4),
+      w: +(r.width / innerWidth).toFixed(4), h: autoH[id] && saved ? saved.h : +(r.height / innerHeight).toFixed(4),
       z: Number(el.style.zIndex) || undefined,
     };
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => HUD.send({ t: 'store.set', key: 'layout', value: layout }), 250);
+  }
+
+  // a widget sizes its window to its content (px), or null to go back to the saved height.
+  // the top-left stays put and place() keeps the window on screen. mid-drag it only records the
+  // height: the drag owns the rect until mouseup, and the widget refits on win-resized
+  function autoHeight(id, h) {
+    if (h) autoH[id] = h; else delete autoH[id];
+    const el = $(`.win[data-win="${id}"]`);
+    if (!el || el.classList.contains('dragging') || el.classList.contains('resizing')) return;
+    place(el, rectFor(id));
   }
 
   function front(el) {
@@ -206,5 +222,5 @@ HUD.windows = (function () {
     applyAll();
   }
 
-  return { start, reset, applyAll, setMediaStyle };
+  return { start, reset, applyAll, setMediaStyle, autoHeight };
 })();
