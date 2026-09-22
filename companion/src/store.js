@@ -3,7 +3,8 @@ import path from 'node:path';
 import { DATA_DIR } from './config.js';
 
 const FILE = path.join(DATA_DIR, 'store.json');
-// github: the issues tab's last repo/type, unsent draft and recently filed list (last 3)
+// github: the issues tab's last repo/type, unsent draft and recently filed list (the last few
+// still open on github; issues.js drops closed ones and shows the newest three)
 // ui: view state a wallpaper reload would otherwise reset (active tabs, terminal layout)
 // settings: the hud's own settings panel, property key -> value, overriding wallpaper engine's panel
 const EMPTY = { todos: [], notes: [], notifClearedAt: 0, layout: {}, github: {}, ui: {}, settings: {} };
