@@ -18,6 +18,7 @@ export class Helper extends EventEmitter {
     this.nowPlaying = { active: false };
     this.art = '';
     this.stopped = false;
+    this.ptt = null; // push-to-talk chord line, re-sent when the helper restarts
   }
 
   start() {
@@ -46,6 +47,7 @@ export class Helper extends EventEmitter {
     });
     proc.stdin.on('error', () => {});
     if (this.capture) this.#send('capture 1');
+    if (this.ptt) this.#send(this.ptt);
   }
 
   #handle(line) {
@@ -66,6 +68,8 @@ export class Helper extends EventEmitter {
     } else if (msg.t === 'art') {
       this.art = msg.data;
       this.emit('art', msg.data);
+    } else if (msg.t === 'voice') {
+      this.emit('voice', msg);
     } else if (msg.t === 'move') {
       this.emit('move', msg);
     } else if (msg.t === 'clip') this.pendingClip.shift()?.(msg.text);
@@ -78,6 +82,13 @@ export class Helper extends EventEmitter {
     if (on === this.capture) return;
     this.capture = on;
     this.#send(`capture ${on ? 1 : 0}`);
+  }
+
+  // voice notes: "ptt <vk> <mods> <anywhere> <maxSeconds>" arms the chord in the helper's
+  // hook (voice.js builds it), null disarms it. off unless voice.chord is configured
+  setPushToTalk(line) {
+    this.ptt = line || null;
+    this.#send(this.ptt || 'ptt off');
   }
 
   media(action) {

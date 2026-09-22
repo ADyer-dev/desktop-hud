@@ -509,6 +509,26 @@ HUD.issues = (function () {
     renderRecent();
   }
 
+  // ---------------------------------------------------------------- voice notes
+  // push-to-talk (issue #5): the companion sends the take's phases and then the transcript as
+  // plain text; it is appended to the capture box (the body field while the model is away),
+  // and enter → draft → ctrl+enter applies as if it had been typed. the tab comes up on the
+  // press so the status line is visible; keyboard focus moves only if no other widget has it
+  function onVoice(m) {
+    if (!$('#gh-form').offsetParent) $('#w-todo .bar-tab[data-tab="issues"]')?.click();
+    if (m.phase === 'recording') { status('Listening… release the chord to transcribe', 'busy'); return; }
+    if (m.phase === 'transcribing') { status('Transcribing…', 'busy'); return; }
+    if (m.phase === 'error') { status(`Voice note: ${m.message || 'failed'}`, 'error'); return; }
+    if (m.phase !== 'text' || !m.text) return;
+    const el = llmAvailable() ? els().note : els().body;
+    el.value = el.value.trim() ? `${el.value.replace(/\s+$/, '')} ${m.text}` : m.text;
+    el.dispatchEvent(new Event('input', { bubbles: true })); // saves the draft and autogrows
+    const owner = HUD.input.active();
+    if (!owner || owner.el.contains(el)) el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    el.selectionStart = el.selectionEnd = el.value.length;
+    status(el === els().note ? 'Voice note added — Enter drafts, Ctrl+Enter files' : 'Voice note added to the body', 'ok');
+  }
+
   function start() {
     const { note, repo, label, title, body } = els();
     repo.addEventListener('input', () => { hi = 0; renderList(); });
@@ -539,6 +559,7 @@ HUD.issues = (function () {
     // another wallpaper instance filed something: only the shared list is taken, never its draft
     HUD.on('store', (m) => { if (m.key === 'github' && m.value) { state.recent = m.value.recent || []; renderRecent(); } });
     HUD.on('disconnected', () => { repos = null; labels = null; labelsFor = ''; });
+    HUD.on('voice', onVoice);
     // the "2m" on the filed cards would otherwise freeze at the time of the last render
     setInterval(() => { if ($('#gh-recent').offsetParent) renderRecent(); }, 60000);
     // refit on anything that can change the tab's height: the card and recent list re-rendering,

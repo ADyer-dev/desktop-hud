@@ -95,6 +95,26 @@ export const DEFAULTS = {
       sampling: { temperature: 0, topP: 0.8, topK: 20, minP: 0, presencePenalty: 0, repeatPenalty: 1.0 },
     },
   },
+  voice: {
+    // push-to-talk voice notes into the issues capture box (issue #5, companion/src/voice.js).
+    // hold the chord: the helper records the default microphone; release: a local whisper.cpp
+    // whisper-server transcribes it and the text lands in the capture box. empty = off, the
+    // default: nothing changes for keyboard users until a chord is set here.
+    // modifiers ctrl / alt / shift plus one key: a-z, 0-9, f1-f24, space, pause, scrolllock,
+    // insert, home, end, pageup, pagedown, backquote, numpad0-9. e.g. "ctrl+shift+space", "f13"
+    chord: '',
+    anywhere: false, // false = the chord only works while the desktop is foreground (like ctrl+`)
+    maxSeconds: 60,  // a take stops recording after this long, even if the chord is still held
+    // nothing is downloaded for this: place a whisper.cpp release's whisper-server.exe (cuda
+    // build, with its dlls) and a ggml model yourself, see README "Voice notes"
+    server: 'runtime/whisper/whisper-server.exe', // relative to companion/
+    model: 'models/ggml-small.en.bin',            // relative to companion/
+    port: 17868,
+    idleSeconds: 300, // idle seconds before whisper-server is killed (vram back to games); 0 = keep it
+    language: 'en',   // "auto" only with a multilingual model (not *.en)
+    threads: 4,
+    gpu: true,        // false = cpu only (small.en is still usable, a few seconds per note)
+  },
 };
 
 function merge(base, over) {
