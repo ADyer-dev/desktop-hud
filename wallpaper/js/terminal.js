@@ -85,6 +85,9 @@ HUD.terminal = (function () {
   // full-screen app (alternate buffer: vim, less, claude code) or one that asked for mouse
   // reports draws its own view, so wheel and pgup/pgdn must reach it instead.
   const ownsScrollback = (term) => term.buffer.active.type === 'normal' && term.modes.mouseTrackingMode === 'none';
+  // mouse-report modes in which the app is told about drags (motion while a button is held);
+  // 'x10' and 'vt200' (?9 / ?1000) report presses and releases only
+  const TRACKS_DRAG = new Set(['drag', 'any']);
 
   // ---------------------------------------------------------------- sessions
   function createSession(id, title) {
@@ -110,6 +113,24 @@ HUD.terminal = (function () {
     // or every reconnect would silently overwrite the clipboard with a stale copy
     term.parser.registerOscHandler(52, (data) => (sessions.get(id)?.replaying ? true : onOsc52(data)));
     term.onSelectionChange(() => { const me = sessions.get(id); if (me) me.selDirty = true; scheduleHints(); });
+    // an app that turns on mouse reports (claude code: ?1000h ?1006h, press/release only, for its
+    // wheel scrolling) takes the mouse away from xterm: a plain drag is reported to the app as
+    // clicks and nothing gets selected. xterm's escape hatch is shift+drag, but wallpaper engine
+    // delivers no keyboard state with mouse events (keys arrive relayed, keydown only, modifiers
+    // dropped), so shift is never seen here. left-button drags therefore always select when the
+    // app asked for press/release reports only: such an app cannot act on a drag anyway, and
+    // its wheel reports are untouched (xterm sends those from a separate wheel path). apps that
+    // track drags (vim mouse=a, tmux) keep the mouse, draw their own selection and copy through
+    // osc 52 above. shift+drag still forces selection everywhere, as in any browser.
+    // reaches into xterm internals (_core._selectionService, checked against the vendored
+    // build); a build that moves them just falls back to xterm's own behaviour.
+    const selSvc = term._core?._selectionService;
+    if (typeof selSvc?.shouldForceSelection === 'function') {
+      const xtermForces = selSvc.shouldForceSelection.bind(selSvc);
+      selSvc.shouldForceSelection = (e) => xtermForces(e) || (e.button === 0 && !TRACKS_DRAG.has(term.modes.mouseTrackingMode));
+    } else {
+      console.warn('terminal: xterm selection service not found; selecting under mouse-reporting apps needs shift+drag');
+    }
     term.attachCustomKeyEventHandler((e) => (e.type !== 'keydown' || !shortcut(fromDomEvent(e))));
     pane.addEventListener('mousedown', () => setActive(id));
     // wheel over a plain shell scrolls the scrollback here, not in xterm: its own normal-buffer
