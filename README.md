@@ -96,7 +96,9 @@ List as many as you like – one entry per calendar. Where to find the link:
 
 The calendar section is applied **live**: save `config.json` and the widget updates within a
 couple of seconds – no companion restart, so terminal sessions are untouched. Links are
-re-fetched every `refreshMinutes` (default 10). The widget is read-only, and these links are
+re-fetched every `refreshMinutes` (default 10). A meeting with a Google Meet link (Google's feed
+carries it) shows a **Meet** tag; click the row and the call opens in your default browser. The
+widget is otherwise read-only, and these links are
 secrets (anyone holding one can read that calendar); `config.json` is git-ignored. Other config
 sections still need a restart (`install.ps1 -Restart`, or `stop-companion.ps1` then
 `start-companion.vbs`).
