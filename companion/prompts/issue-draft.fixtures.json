@@ -1,0 +1,77 @@
+{
+  "repos": {
+    "ADyer-dev/desktop-hud": {
+      "hint": "the windows desktop hud: wallpaper engine widgets (terminal, todo/notes/issues, calendar, now playing, notifications, parallax scene) plus the node companion and HudHelper",
+      "labels": [
+        ["bug", "Something isn't working"], ["enhancement", "New feature or request"], ["documentation", "Improvements or additions to documentation"],
+        ["question", "Further information is requested"], ["terminal", "terminal widget"], ["issues-widget", "issues tab of the todo widget"],
+        ["claude-code", "claude code integration"], ["research", "investigate feasibility / write a plan before building"],
+        ["accessibility", "Barrier affecting people with disabilities"], ["good first issue", "Good for newcomers"], ["help wanted", "Extra attention is needed"],
+        ["duplicate", "This issue or pull request already exists"], ["invalid", "This doesn't seem right"], ["wontfix", "This will not be worked on"]
+      ]
+    },
+    "ADyer-dev/sts2-mod-ideas": {
+      "hint": "slay the spire 2 mod ideas backlog: relics, cards, events, characters, qol ideas that do not belong to an existing mod",
+      "labels": [
+        ["mod-idea", ""], ["bug", "Something isn't working"], ["enhancement", "New feature or request"], ["needs-triage", ""], ["discord-feedback", ""],
+        ["documentation", "Improvements or additions to documentation"], ["question", "Further information is requested"], ["accessibility", "Barrier affecting people with disabilities"],
+        ["duplicate", "This issue or pull request already exists"], ["invalid", "This doesn't seem right"], ["wontfix", "This will not be worked on"]
+      ]
+    },
+    "ADyer-dev/sts2-spire-qol": {
+      "hint": "spire qol: a slay the spire 2 quality-of-life mod (end-of-turn reminders, run stats, multiplayer pile viewing, in-run settings)",
+      "labels": [
+        ["bug", "Something isn't working"], ["feature", "new capability or pipeline"], ["enhancement", "New feature or request"], ["task", ""], ["testing", "manual or automated test work"],
+        ["needs-triage", ""], ["discord-feedback", ""], ["documentation", "Improvements or additions to documentation"], ["question", "Further information is requested"],
+        ["accessibility", "Barrier affecting people with disabilities"], ["duplicate", "This issue or pull request already exists"], ["invalid", "This doesn't seem right"], ["wontfix", "This will not be worked on"]
+      ]
+    },
+    "ADyer-dev/sts2-draw-the-spire": {
+      "hint": "draw the spire: a slay the spire 2 mod that adds a drawing canvas and toolbar over combat, event and room screens",
+      "labels": [
+        ["bug", "Something isn't working"], ["feature", "new capability or pipeline"], ["enhancement", "New feature or request"], ["ui", "user interface"], ["combat-canvas", "combat drawing canvas and toolbar"],
+        ["priority:high", "do first"], ["priority:medium", "do soon"], ["priority:low", "nice to have"], ["needs-triage", ""], ["discord-feedback", ""],
+        ["documentation", "Improvements or additions to documentation"], ["question", "Further information is requested"], ["accessibility", "Barrier affecting people with disabilities"],
+        ["duplicate", "This issue or pull request already exists"], ["invalid", "This doesn't seem right"], ["wontfix", "This will not be worked on"]
+      ]
+    }
+  },
+  "recentTitles": {
+    "ADyer-dev/desktop-hud": ["Research + plan: draft issues from plain text / voice with a small local model", "Research: Claude Code chat widget (VS Code extension-like, not an IDE)"],
+    "ADyer-dev/sts2-mod-ideas": ["multiplayer qol mod feature where one can give money and trade/give relics", "Upgraded block cards block allies in multiplayer"],
+    "ADyer-dev/sts2-spire-qol": ["view multiplayer discards and draw piles, not just your own", "RunStatLog key format silently corrupts if a table or entry name ever contains \"|\""],
+    "ADyer-dev/sts2-draw-the-spire": ["Different aspect ratios are not drawing in the same place on the canvas", "room canvas in the remaining room types: merchant, treasure and rest site"]
+  },
+  "cases": [
+    { "in": "the parallax jitters when Spotify changes track", "repo": "ADyer-dev/desktop-hud", "want": ["bug"], "type": "bug" },
+    { "in": "mod idea: relic that refunds a card play on kill", "repo": "ADyer-dev/sts2-mod-ideas", "want": ["mod-idea"], "type": "idea" },
+    { "in": "HUD: calendar should show week numbers", "repo": "ADyer-dev/desktop-hud", "want": ["enhancement"], "type": "feature" },
+    { "in": "bug: pop-out terminal loses scrollback", "repo": "ADyer-dev/desktop-hud", "want": ["bug", "terminal"], "type": "bug" },
+    { "in": "issues tab: ctrl+enter files twice if the companion is slow", "repo": "ADyer-dev/desktop-hud", "want": ["bug", "issues-widget"], "type": "bug" },
+    { "in": "terminal: ctrl+shift+c should copy selection like vscode", "repo": "ADyer-dev/desktop-hud", "want": ["enhancement", "terminal"], "type": "feature" },
+    { "in": "now playing album art is blurry on 4k", "repo": "ADyer-dev/desktop-hud", "want": ["bug"], "type": "bug" },
+    { "in": "readme still says the helper needs a restart after editing config, it doesn't anymore", "repo": "ADyer-dev/desktop-hud", "want": ["documentation"], "type": "task" },
+    { "in": "how do i make the notifications widget ignore discord", "repo": "ADyer-dev/desktop-hud", "want": ["question"], "type": "question" },
+    { "in": "look into whether the claude chat widget could share the terminal's pty", "repo": "ADyer-dev/desktop-hud", "want": ["research", "claude-code"], "type": "research" },
+    { "in": "todo widget should let me drag to reorder", "repo": "ADyer-dev/desktop-hud", "want": ["enhancement"], "type": "feature" },
+    { "in": "companion crashes on start when the ics url times out", "repo": "ADyer-dev/desktop-hud", "want": ["bug"], "type": "bug" },
+    { "in": "notes tab: ctrl+n while editing wipes the current note text", "repo": "ADyer-dev/desktop-hud", "want": ["bug"], "type": "bug" },
+    { "in": "screen reader can't read the todo checkboxes", "repo": "ADyer-dev/desktop-hud", "want": ["accessibility", "bug"], "type": "bug" },
+    { "in": "idea: card that costs 0 if you discarded this turn", "repo": "ADyer-dev/sts2-mod-ideas", "want": ["mod-idea"], "type": "idea" },
+    { "in": "mod idea: event where you trade max hp for a random rare relic", "repo": "ADyer-dev/sts2-mod-ideas", "want": ["mod-idea"], "type": "idea" },
+    { "in": "an ironclad relic that gives 1 strength whenever you exhaust a status", "repo": "ADyer-dev/sts2-mod-ideas", "want": ["mod-idea"], "type": "idea" },
+    { "in": "qol idea for the backlog: hold to skip card reward animations", "repo": "ADyer-dev/sts2-mod-ideas", "want": ["mod-idea"], "type": "idea" },
+    { "in": "spire qol: end of turn reminder fires even when i have no playable cards", "repo": "ADyer-dev/sts2-spire-qol", "want": ["bug"], "type": "bug" },
+    { "in": "spire qol: add a toggle to hide the run stats overlay in multiplayer", "repo": "ADyer-dev/sts2-spire-qol", "want": ["feature"], "type": "feature" },
+    { "in": "spire qol run stats: count potions used per act", "repo": "ADyer-dev/sts2-spire-qol", "want": ["feature"], "type": "feature" },
+    { "in": "spire qol: write tests for the settings menu save/load", "repo": "ADyer-dev/sts2-spire-qol", "want": ["testing"], "type": "task" },
+    { "in": "spire qol: the in-run settings menu overlaps the map button at 1440p", "repo": "ADyer-dev/sts2-spire-qol", "want": ["bug"], "type": "bug" },
+    { "in": "draw the spire: eraser leaves faint lines behind on the combat canvas", "repo": "ADyer-dev/sts2-draw-the-spire", "want": ["bug", "combat-canvas"], "type": "bug" },
+    { "in": "draw the spire: let me pick brush colour from the toolbar, urgent, people keep asking", "repo": "ADyer-dev/sts2-draw-the-spire", "want": ["feature", "ui", "priority:high"], "type": "feature" },
+    { "in": "draw the spire: the toolbar tooltip says right click even when i rebound it, low prio", "repo": "ADyer-dev/sts2-draw-the-spire", "want": ["bug", "ui", "priority:low"], "type": "bug" },
+    { "in": "draw the spire: canvas should persist drawings between rooms", "repo": "ADyer-dev/sts2-draw-the-spire", "want": ["feature"], "type": "feature" },
+    { "in": "draw the spire: undo shortcut doesnt work while a card is being dragged", "repo": "ADyer-dev/sts2-draw-the-spire", "want": ["bug", "combat-canvas"], "type": "bug" },
+    { "in": "the hud parallax should pause when a fullscreen game is running", "repo": "ADyer-dev/desktop-hud", "want": ["enhancement"], "type": "feature" },
+    { "in": "wallpaper stops responding to keys after sleep until i click twice", "repo": "ADyer-dev/desktop-hud", "want": ["bug"], "type": "bug" }
+  ]
+}
