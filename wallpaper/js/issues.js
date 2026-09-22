@@ -7,6 +7,11 @@
  * picked from filterable lists. the form is keyboard-first: type to filter, ↑↓ enter,
  * tab between fields, ctrl+l jumps to the labels, ctrl+enter files. the draft is saved in
  * the companion store, so a wallpaper reload or a failed request never loses a write-up.
+ *
+ * capture box (top of the form): one sentence, enter, and the companion's local model
+ * (companion/src/llm.js) fills repo, labels, title and body in below for a glance and
+ * ctrl+enter. the box only shows while the companion reports the model as available; the
+ * form underneath is the same manual form either way.
  */
 HUD.issues = (function () {
   const { $, $$, h } = HUD;
@@ -15,13 +20,14 @@ HUD.issues = (function () {
   let repos = null;       // [{ repo, private }] once loaded
   let labels = null;      // [{ name, color, description }] of labelsFor once loaded
   let labelsFor = '';     // the repo the label list belongs to
-  let state = { repo: '', labels: [], title: '', body: '', recent: [] };
+  let state = { repo: '', labels: [], title: '', body: '', note: '', recent: [] };
   let configured = true;
-  let loading = false, loadingLabels = false, sending = false;
+  let llm = { status: 'off', reason: '' }; // drafting model, as reported by the companion
+  let loading = false, loadingLabels = false, sending = false, drafting = false;
   let hi = 0, hiLabel = 0; // highlighted rows in the repo / label lists
   let saveTimer = null;
 
-  const els = () => ({ repo: $('#gh-repo'), list: $('#gh-repo-list'), label: $('#gh-label'), labelList: $('#gh-label-list'), title: $('#gh-title'), body: $('#gh-body') });
+  const els = () => ({ note: $('#gh-note'), repo: $('#gh-repo'), list: $('#gh-repo-list'), label: $('#gh-label'), labelList: $('#gh-label-list'), title: $('#gh-title'), body: $('#gh-body') });
   const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => HUD.send({ t: 'store.set', key: 'github', value: state }), 400); };
 
   function status(text, kind) {
@@ -159,10 +165,54 @@ HUD.issues = (function () {
     else $('#gh-label').value = ''; // the filter only means something while the list is open
   }
 
+  // ---------------------------------------------------------------- drafting
+  // the capture box is only offered while the companion says the model can answer; "error"
+  // and "off" both fall back to the plain form, with the reason shown once in the status line
+  const llmAvailable = () => configured && (llm.status === 'ready' || llm.status === 'asleep' || llm.status === 'starting');
+
+  function renderLlm() {
+    const box = $('#gh-capture');
+    const was = !box.classList.contains('hidden');
+    box.classList.toggle('hidden', !llmAvailable());
+    const { note } = els();
+    note.placeholder = llm.status === 'starting' ? 'Drafting model is starting…' : 'Describe it in a sentence — Enter drafts, Ctrl+Enter files';
+    if (was && !llmAvailable() && llm.status === 'error') status(`Drafting is off: ${llm.reason}`, 'error');
+  }
+
+  // enter in the capture box: the note goes to the companion, the model's draft lands in the
+  // form (repo too, when routed), the note stays until the issue is filed
+  async function draft() {
+    if (drafting || sending) return;
+    const { note, title, body } = els();
+    const text = note.value.trim();
+    if (!text) { status('Type a sentence first.', 'error'); return; }
+    if (!llmAvailable()) { status('The drafting model is off — fill in the form below.', 'error'); return; }
+    drafting = true;
+    $('#gh-capture').classList.add('busy');
+    status(llm.status === 'ready' ? 'Drafting…' : 'Waking the drafting model…', 'busy');
+    const r = await HUD.request({ t: 'llm.draft', repo: state.repo, note: text }, 45000);
+    drafting = false;
+    $('#gh-capture').classList.remove('busy');
+    if (!r) { status('No reply from the companion.', 'error'); return; }
+    if (r.error) { status(r.error, 'error'); return; }
+    const d = r.draft;
+    if (d.repo && d.repo !== state.repo) { state.repo = d.repo; $('#gh-repo').value = d.repo; labels = null; labelsFor = ''; }
+    // the companion already limited the labels to the repo's own list; loadLabels keeps them
+    state.labels = d.labels || [];
+    state.title = title.value = d.title || '';
+    state.body = body.value = d.body || '';
+    title.dispatchEvent(new Event('input', { bubbles: true })); // autogrow to the new title
+    saveSoon();
+    renderChips();
+    loadLabels();
+    renderLabelList();
+    status(`Drafted as ${d.kind} (${d.priority}) — check it, Ctrl+Enter files`, 'ok');
+  }
+
   // ---------------------------------------------------------------- submit
   async function submit() {
-    if (sending) return;
-    const { title, body } = els();
+    if (sending || drafting) return;
+    const { note, title, body } = els();
     if (!state.repo) { status('Pick a repository first.', 'error'); HUD.todo.edit($('#gh-repo')); return; }
     if (!title.value.trim()) { status('A title is required.', 'error'); HUD.todo.edit(title); return; }
     sending = true;
@@ -175,15 +225,16 @@ HUD.issues = (function () {
     if (!r) { status('No reply — check the repo before retrying, it may have been filed.', 'error'); return; }
     if (r.error) { status(r.status === 401 ? 'GitHub rejected the token (expired?).' : r.error, 'error'); return; }
     state.recent = [{ ...r.issue, at: Date.now() }, ...(state.recent || [])].slice(0, MAX_RECENT);
-    state.title = state.body = '';
+    state.title = state.body = state.note = '';
     state.labels = []; // labels are per issue; the repo is kept for the next one
-    title.value = body.value = '';
-    title.dispatchEvent(new Event('input', { bubbles: true })); // shrink the auto-grown title
+    title.value = body.value = note.value = '';
+    title.dispatchEvent(new Event('input', { bubbles: true })); // shrink the auto-grown fields
+    note.dispatchEvent(new Event('input', { bubbles: true }));
     saveSoon();
     status(`Filed ${r.issue.repo}#${r.issue.number}`, 'ok');
     renderChips();
     renderRecent();
-    HUD.todo.edit(title); // ready for the next one in the same repo
+    HUD.todo.edit(defaultField()); // ready for the next one in the same repo
   }
 
   function renderRecent() {
@@ -202,6 +253,8 @@ HUD.issues = (function () {
     if (k.ctrl && !k.alt && k.vk === 13) { submit(); return true; }       // ctrl+enter
     if (k.ctrl && !k.alt && !k.shift && k.vk === 76) { HUD.todo.edit($('#gh-label')); return true; } // ctrl+l
     if (k.ctrl && !k.alt && !k.shift && k.vk === 82) { loadRepos(true); return true; } // ctrl+r
+    // capture box: enter drafts (shift+enter still adds a line for a longer note)
+    if (el && el.id === 'gh-note' && k.vk === 13 && !k.ctrl && !k.shift && !k.alt) { draft(); return true; }
     if (el && el.id === 'gh-repo' && !k.ctrl && !k.alt) {
       const rows = matches();
       if (k.vk === 38 || k.vk === 40) { hi = (hi + (k.vk === 38 ? -1 : 1) + rows.length) % Math.max(1, rows.length); renderList(); return true; }
@@ -232,41 +285,50 @@ HUD.issues = (function () {
     $('#gh-setup').classList.toggle('hidden', configured);
     $('#gh-form').classList.toggle('hidden', !configured);
     $('#gh-submit').disabled = !configured || sending;
+    renderLlm();
     if (!repos && $('#gh-form').offsetParent) loadRepos();
   }
 
-  // where the keyboard lands when the tab is entered: the title once a repo is remembered
-  const defaultField = () => (configured ? $(state.repo ? '#gh-title' : '#gh-repo') : null);
+  // where the keyboard lands when the tab is entered: the capture box when the model is there,
+  // else the title once a repo is remembered
+  const defaultField = () => (!configured ? null : llmAvailable() ? $('#gh-note') : $(state.repo ? '#gh-title' : '#gh-repo'));
 
   function applyState(s, withDraft) {
-    state = { repo: '', labels: [], title: '', body: '', recent: [], ...(s || {}) };
+    state = { repo: '', labels: [], title: '', body: '', note: '', recent: [], ...(s || {}) };
     if (!Array.isArray(state.labels)) state.labels = [];
+    if (typeof state.note !== 'string') state.note = '';
     delete state.type; // pre-label-picker drafts carried a type chip
-    if (withDraft) { const e = els(); e.repo.value = state.repo; e.title.value = state.title; e.body.value = state.body; }
+    if (withDraft) { const e = els(); e.repo.value = state.repo; e.title.value = state.title; e.body.value = state.body; e.note.value = state.note; }
     renderChips();
     renderRecent();
   }
 
   function start() {
-    const { repo, label, title, body } = els();
+    const { note, repo, label, title, body } = els();
     repo.addEventListener('input', () => { hi = 0; renderList(); });
     label.addEventListener('input', () => { hiLabel = 0; renderLabelList(); });
     title.addEventListener('input', () => { state.title = title.value; saveSoon(); });
     body.addEventListener('input', () => { state.body = body.value; saveSoon(); });
+    note.addEventListener('input', () => { state.note = note.value; saveSoon(); });
     $('#gh-submit').addEventListener('click', submit);
 
     HUD.on('state', (m) => {
       configured = m.githubConfigured !== false;
+      llm = { status: m.llm || 'off', reason: m.llmReason || '' };
       // keep what is being typed if the companion merely reconnected
-      const typing = title.value || body.value;
-      applyState(typing ? { ...m.github, title: title.value, body: body.value } : m.github, !typing);
+      const typing = title.value || body.value || note.value;
+      applyState(typing ? { ...m.github, title: title.value, body: body.value, note: note.value } : m.github, !typing);
       onShow();
     });
+    HUD.on('llm.status', (m) => { llm = { status: m.status || 'off', reason: m.reason || '' }; renderLlm(); });
     // another wallpaper instance filed something: only the shared list is taken, never its draft
     HUD.on('store', (m) => { if (m.key === 'github' && m.value) { state.recent = m.value.recent || []; renderRecent(); } });
     HUD.on('disconnected', () => { repos = null; labels = null; labelsFor = ''; });
     applyState(null, true);
   }
 
-  return { start, onKey, onEdit, onShow, defaultField, fields: () => (configured ? $$('#gh-form .hud-input') : []) };
+  // editable fields of the tab, in tab-key order; the capture box only counts while shown
+  const fields = () => (configured ? $$('#gh-form .hud-input').filter((el) => el.id !== 'gh-note' || llmAvailable()) : []);
+
+  return { start, onKey, onEdit, onShow, defaultField, fields };
 })();

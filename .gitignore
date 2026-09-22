@@ -1,4 +1,5 @@
 companion/runtime/
+companion/models/
 companion/node_modules/
 companion/data/
 companion/config.json

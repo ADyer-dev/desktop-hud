@@ -187,6 +187,18 @@ the description, **Ctrl+Enter** files it, Ctrl+R reloads the repo and label list
 is saved as you type and a failed request never clears it; filed issues are listed
 underneath (click to open).
 
+**Capture box.** With the local drafting model installed (see below) the tab starts with one
+extra field: describe the thing in a sentence ("the parallax jitters when Spotify changes
+track", "mod idea: relic that refunds a card play on kill"), press **Enter**, and the model
+fills in title, description and labels below for a glance; **Ctrl+Enter** files it. It picks
+only from the repo's own labels: the companion maps the kind of issue to `bug`,
+`feature`/`enhancement`, `mod-idea`, `documentation`, `testing`, `question` or `research`,
+adds an area label only when the note names the area, and a `priority:high/low` label only
+in repos that define them. With no repo picked it routes the note to one of the repos
+listed in `github.repoHints`. The draft is a form fill: edit anything before filing, and the
+form stays fully manual whenever the model is off. About 0.5 s per draft on the GPU, 2 s
+when the model has to wake up, 4 s on the CPU. Everything stays on this machine.
+
 Create a **fine-grained token** (GitHub → Settings → Developer settings): repository access
 *All repositories* (or *Only select repositories* for the ones you file into), permission
 **Issues: Read and write**, nothing else. A token with no repository access authenticates
@@ -199,7 +211,8 @@ restart the companion:
   "github": {
     "token": "github_pat_…",
     "repos": ["you/repo-one", "you/repo-two"],
-    "labels": []
+    "labels": [],
+    "repoHints": { "you/repo-one": "the windows desktop hud", "you/repo-two": "mod ideas backlog" }
   }
 }
 ```
@@ -210,7 +223,36 @@ file into the repos it was granted). `labels` are added to every issue on top of
 picked per issue. Same model as `discord-feedback-to-issues`: the token never reaches the
 wallpaper, which only sends `{ repo, labels, title, body }`; the companion re-validates the
 repo, checks every label against the repo's own list, cleans the text, refuses double
-submits and caps filing at 10/minute.
+submits and caps filing at 10/minute. `repoHints` (optional) is what the capture box routes
+by when no repo is picked: one line per repo saying what lives there.
+
+### Local drafting model
+
+`install.ps1` downloads a portable [llama.cpp](https://github.com/ggml-org/llama.cpp)
+`llama-server` (CUDA 13 build, the one with an RTX 50 target) into `companion/runtime/llama`
+and [Qwen3.5-4B Q4_K_M](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF) (2.7 GB, Apache 2.0)
+into `companion/models`, both ignored by version control; `-NoLlm` skips them. The companion
+runs the server on loopback, unloads the model after 5 idle minutes (0.3 GB of VRAM instead
+of 3.1 GB, so a game gets it back) and reloads it on the next draft. Config, all optional:
+
+```json
+{
+  "llm": {
+    "enabled": true,
+    "model": "models/Qwen3.5-4B-Q4_K_M.gguf",
+    "sleepSeconds": 300,
+    "gpuLayers": 99
+  }
+}
+```
+
+`gpuLayers: 0` keeps the model off the GPU entirely (about 4 s per draft). Any GGUF works in
+`model`; the prompt is `companion/prompts/issue-draft.system.md` and
+`node companion/tools/issue-draft-bench.mjs <model.gguf>` scores a model or prompt
+change against the fixture set (the shipped pair gets 24/30 exact label sets; how the choice
+was made is in `docs/research/`). Voice input is not part of this: Windows voice typing
+(Win+H) cannot type into a wallpaper, so that is a separate follow-up with local
+speech-to-text.
 
 ## Other config (`companion/config.json`)
 
