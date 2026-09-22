@@ -41,7 +41,8 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 It downloads portable Node (into `companion/runtime`, nothing system-wide), installs
 packages, compiles the helper with Windows' built-in `csc.exe`, generates the token,
 copies the wallpaper to `wallpaper_engine\projects\myprojects\desktop-hud`, adds a
-Startup shortcut, and starts the companion. Flags: `-NoStartup`, `-NoStart`.
+Startup shortcut, and starts the companion. Flags: `-NoStartup`, `-NoStart`, `-Restart` (the
+only thing that ever stops a running companion, see *What survives an update*).
 
 Then in Wallpaper Engine:
 
@@ -95,7 +96,8 @@ The calendar section is applied **live**: save `config.json` and the widget upda
 couple of seconds – no companion restart, so terminal sessions are untouched. Links are
 re-fetched every `refreshMinutes` (default 10). The widget is read-only, and these links are
 secrets (anyone holding one can read that calendar); `config.json` is git-ignored. Other config
-sections still need a restart (`stop-companion.ps1`, then `start-companion.vbs`).
+sections still need a restart (`install.ps1 -Restart`, or `stop-companion.ps1` then
+`start-companion.vbs`).
 
 ## Using it
 
@@ -165,10 +167,12 @@ a toast when it isn't the focused window, and honours its own notification sched
 
 **What survives an update.** Todos, notes, layout, issue drafts and view state (active tabs,
 terminal layout) live in `companion/data/store.json`; terminal sessions live in the companion
-process. Re-running `install.ps1` therefore only restarts the companion – ending every
-terminal session – when something the companion runs from changed (`companion/src`, the
-helper, `config.json`, packages). Wallpaper-only changes re-sync and reload with all sessions
-intact; `-Restart` forces a restart.
+process, so stopping it ends every session (including any Claude Code run inside one).
+Re-running `install.ps1` therefore never stops a running companion on its own: wallpaper-only
+changes re-sync and reload with all sessions intact, and changes to what the companion runs
+from (`companion/src`, the helper, `config.json`, packages) are synced to disk but the old
+process keeps running, with a warning listing what changed. Pass `-Restart` when losing the
+sessions is fine; that is the only flag that stops it.
 
 ### GitHub issues
 
