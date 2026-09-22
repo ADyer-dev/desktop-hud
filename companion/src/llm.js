@@ -64,6 +64,26 @@ function priorityFromWords(note) {
   if (/\b(low prio(rity)?|nice to have|someday|not urgent|whenever)\b/.test(t)) return 'P3';
   return null;
 }
+// a note that names one of the candidate repos is filed there without asking the model. the
+// routing grammar branches on the repo, so a wrong pick drags the whole draft with it, and the
+// 4b model sent a "spire qol mod" note to the hud (issue #31). names are compared word by word,
+// so "spire qol", "spire-qol" and "sts2-spire-qol" all match: the full owner/name, the bare
+// name, and the name with its generic leading words (sts2, mod) dropped while two words remain.
+// exactly one repo matching pins it; none or several leave the choice to the model
+const GENERIC_NAME_WORDS = new Set(['sts2', 'mod', 'mods']);
+const words = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+function repoNameForms(repo) {
+  const name = repo.split('/').pop();
+  const forms = new Set([words(repo), words(name)]);
+  let rest = words(name).split(' ');
+  while (rest.length > 2 && GENERIC_NAME_WORDS.has(rest[0])) { rest = rest.slice(1); forms.add(rest.join(' ')); }
+  return [...forms].filter(Boolean);
+}
+export function namedRepo(note, repos) {
+  const text = ` ${words(note)} `;
+  const hits = repos.filter((r) => repoNameForms(r).some((f) => text.includes(` ${f} `)));
+  return hits.length === 1 ? hits[0] : null;
+}
 const labelLines = (labels) => labels.map((l) => `- ${l.name}${l.description ? ` — ${String(l.description).slice(0, 200)}` : ''}`).join('\n') || '(none)';
 
 export class Llm extends EventEmitter {
@@ -188,6 +208,13 @@ export class Llm extends EventEmitter {
     if (this.state === 'error') throw new LlmError(`drafting model failed: ${this.reason}`);
     if (this.state === 'starting') throw new LlmError('the drafting model is still starting, try again in a moment');
 
+    // routing, unless the note itself names one candidate: then that is the repo and the model
+    // only classifies and writes, exactly as if the widget had picked it
+    if (!repo && Array.isArray(candidates)) {
+      const pinned = namedRepo(text, candidates.filter((c) => c && typeof c.repo === 'string').map((c) => c.repo));
+      const c = pinned && candidates.find((x) => x.repo === pinned);
+      if (c && Array.isArray(c.labels)) { repo = pinned; labels = c.labels; hint = c.hint; this.log(`llm: the note names ${pinned}, filed there without routing`); }
+    }
     let schema, user, repos;
     if (repo) {
       if (!Array.isArray(labels)) throw new LlmError('no label list for the repo');

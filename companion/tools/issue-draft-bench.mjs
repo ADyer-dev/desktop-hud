@@ -14,8 +14,9 @@
 //   --sampling json merged over the config default (src/config.js llm.sampling); greedy is
 //             '{"temperature":0}'. --seed fixes the rng so a run repeats (default 42, -1 = random)
 //
-// gate for shipping a change (docs/research/issue-drafting-local-model.md): at least 24/30 exact,
-// 27/30 kind, warm p50 under 1 s.
+// gate for shipping a change (docs/research/issue-drafting-local-model.md): at least 26/32 exact,
+// 29/32 kind, warm p50 under 1 s (the research ran on 30 fixtures; two routing notes were added
+// for issue #31, so the same 80 % / 90 % bar is 26 and 29 now).
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
