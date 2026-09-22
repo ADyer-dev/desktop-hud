@@ -232,8 +232,9 @@ files it. The model picks only from the repo's own labels: the companion maps th
 issue to `bug`, `feature`/`enhancement`, `mod-idea`, `documentation`, `testing`, `question`
 or `research`, adds an area label only when the note names the area, and a
 `priority:high/low` label only in repos that define them. With no repo picked it routes the
-note to one of the repos listed in `github.repoHints`. About 0.5 s per draft on the GPU, 2 s
-when the model has to wake up, 4 s on the CPU. Everything stays on this machine.
+note to one of the repos listed in `github.repoHints`; a note that names one of them ("spire
+qol: …", "sts2-draw-the-spire …") goes there without asking the model. About 0.5 s per draft
+on the GPU, 2 s when the model has to wake up, 4 s on the CPU. Everything stays on this machine.
 
 **Editing.** The fields behind the card (repo, labels, title, description) open with
 **Ctrl+E**, the card's Edit button, or a click on the part of the card to change; Ctrl+E
