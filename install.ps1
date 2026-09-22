@@ -5,8 +5,9 @@
   wallpaper source) - it only fills in what's missing and re-syncs files.
 
 .PARAMETER NoStartup   Don't register the companion to start at logon.
-.PARAMETER NoStart     Don't (re)start the companion at the end.
-.PARAMETER Restart     Restart the companion even if its code is unchanged (ends all terminal sessions).
+.PARAMETER NoStart     Don't start the companion at the end if none is running.
+.PARAMETER Restart     Stop and restart the running companion (ends every terminal session).
+                       Without it a running companion is never touched, even after companion changes.
 .PARAMETER WallpaperEngineDir  Override WE install dir if auto-detect fails.
 .PARAMETER TerminalDir  Folder new terminals open in (default: the folder containing desktop-hud).
 #>
@@ -28,6 +29,7 @@ $Node      = Join-Path $NodeDir 'node.exe'
 $NodeVer   = 'v24.21.0'
 
 function Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
+$utf8 = New-Object Text.UTF8Encoding $false  # no BOM (PS 5.1's -Encoding UTF8 adds one; node's JSON.parse rejects it)
 
 # ---------------------------------------------------------------- 1. Node runtime (portable, no system install)
 if (-not (Test-Path $Node)) {
@@ -50,22 +52,33 @@ if (-not (Test-Path (Join-Path $Companion 'node_modules\ws'))) {
   finally { Pop-Location }
 }
 
-# ---------------------------------------------------------------- 3. stop a running companion (frees the helper exe + port)
-# the companion owns every terminal session, so stopping it ends them all. a re-run that only
-# touched the wallpaper (css/js/html) does not need that: the wallpaper reloads, reconnects and
-# replays the live sessions. so fingerprint everything the companion process runs from and
-# only restart when that changed (or -Restart). config.json is compared as parsed json so the
-# re-serialization in step 5 never counts as a change.
+# ---------------------------------------------------------------- 3. running companion: keep it unless -Restart
+# the companion owns every terminal session, and a session is often a claude code run mid-task.
+# stopping the companion ends them all, so this script never does that on its own: only -Restart
+# stops a running companion, and it says so first. everything else keeps it running:
+#   - wallpaper-only edits need no restart at all (the wallpaper reloads, reconnects to the same
+#     companion and replays the live sessions)
+#   - companion edits (src, helper, packages, config) are synced to disk but the old process keeps
+#     running; a warning lists what changed so the restart happens when the user picks the moment
+#   - -NoStart only means "don't start one if none is running"
+# "changed" is a fingerprint of everything the process runs from, recorded when this script
+# starts it. config.json is compared as parsed json minus the calendar section (applied live).
+# a companion started elsewhere (logon shortcut, start-companion.vbs) has no matching record, so
+# the fallback compares file mtimes with the process start time and refreshes the record when
+# nothing is newer - a stale record alone must never look like a change.
+function Get-CompanionFiles {
+  $files = @(Get-ChildItem (Join-Path $Companion 'src') -Filter *.js -File | Sort-Object Name | ForEach-Object { $_.FullName })
+  $files += (Join-Path $Companion 'package-lock.json'), (Join-Path $Companion 'helper\HudHelper.cs'), (Join-Path $Companion 'config.json')
+  $files | Where-Object { Test-Path $_ }
+}
 function Get-CompanionStamp {
   $parts = @($NodeVer)
-  $files = @(Get-ChildItem (Join-Path $Companion 'src') -Filter *.js -File | Sort-Object Name | ForEach-Object { $_.FullName })
-  $files += (Join-Path $Companion 'package-lock.json'), (Join-Path $Companion 'helper\HudHelper.cs')
-  foreach ($f in $files) { if (Test-Path $f) { $parts += (Get-FileHash $f -Algorithm SHA256).Hash } }
-  $c = Join-Path $Companion 'config.json'
-  if (Test-Path $c) {
-    $j = Get-Content $c -Raw | ConvertFrom-Json
-    $j.PSObject.Properties.Remove('calendar') # the companion applies calendar edits live
-    $parts += ($j | ConvertTo-Json -Depth 6 -Compress)
+  foreach ($f in Get-CompanionFiles) {
+    if ((Split-Path $f -Leaf) -eq 'config.json') {
+      $j = Get-Content $f -Raw | ConvertFrom-Json
+      $j.PSObject.Properties.Remove('calendar')
+      $parts += ($j | ConvertTo-Json -Depth 6 -Compress)
+    } else { $parts += (Get-FileHash $f -Algorithm SHA256).Hash }
   }
   $sha = [Security.Cryptography.SHA256]::Create()
   -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($parts -join '|')) | ForEach-Object { $_.ToString('x2') })
@@ -78,18 +91,47 @@ if (Test-Path $pidFile) {
   $p = Get-Process -Id $old -ErrorAction SilentlyContinue
   if ($p -and $p.ProcessName -eq 'node') { $running = $p }
 }
-$KeepCompanion = [bool]($running -and -not $Restart -and (Test-Path $stampFile) -and ((Get-Content $stampFile -Raw).Trim() -eq (Get-CompanionStamp)))
-if ($KeepCompanion) {
-  Step 'Companion code unchanged - leaving it running (terminal sessions kept; -Restart forces)'
-} else {
-  if ($running) { Step "Stopping running companion (pid $($running.Id)) - terminal sessions end"; Stop-Process -Id $running.Id -Force; Start-Sleep -Milliseconds 800 }
+if (-not $running) {
+  # pid file missing or stale: whoever listens on the companion port is the companion
+  $cfgFile = Join-Path $Companion 'config.json'
+  $port = 17865
+  if (Test-Path $cfgFile) { try { $v = (Get-Content $cfgFile -Raw | ConvertFrom-Json).port; if ($v) { $port = [int]$v } } catch {} }
+  $owner = (Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess
+  if ($owner) { $p = Get-Process -Id $owner -ErrorAction SilentlyContinue; if ($p -and $p.ProcessName -eq 'node') { $running = $p } }
+}
+$changed = @()   # files newer than the running process, for the warning
+$stale = $false  # running companion is not running the code on disk
+if ($running) {
+  $current = Get-CompanionStamp
+  $recorded = if (Test-Path $stampFile) { (Get-Content $stampFile -Raw).Trim() } else { '' }
+  if ($recorded -ne $current) {
+    $changed = @(Get-CompanionFiles | Where-Object { (Get-Item $_).LastWriteTime -gt $running.StartTime })
+    if ($changed.Count -eq 0) { [IO.File]::WriteAllText($stampFile, $current, $utf8) }  # record was just out of sync
+    else { $stale = $true }
+  }
+}
+$KeepCompanion = [bool]($running -and -not $Restart)
+if ($running -and $Restart) {
+  Step "Stopping companion (pid $($running.Id)) - every terminal session ends (-Restart)"
+  Stop-Process -Id $running.Id -Force; Start-Sleep -Milliseconds 800
   Get-Process HudHelper -ErrorAction SilentlyContinue | Stop-Process -Force
+} elseif ($KeepCompanion) {
+  if ($stale) {
+    $names = ($changed | ForEach-Object { $_.Substring($Root.Length + 1) }) -join ', '
+    Write-Warning "Companion changed on disk since it started ($names). It keeps running the old version so no terminal session is lost; re-run with -Restart when that is fine."
+  } else {
+    Step 'Companion unchanged - leaving it running (terminal sessions kept)'
+  }
+} else {
+  Get-Process HudHelper -ErrorAction SilentlyContinue | Stop-Process -Force  # orphaned helper from a crashed companion
 }
 
 # ---------------------------------------------------------------- 4. native helper (keyboard relay, clipboard, media keys)
 $src = Join-Path $Companion 'helper\HudHelper.cs'
 $exe = Join-Path $Companion 'helper\HudHelper.exe'
-if (-not (Test-Path $exe) -or (Get-Item $src).LastWriteTime -gt (Get-Item $exe).LastWriteTime) {
+if ($KeepCompanion -and (Test-Path $exe) -and (Get-Item $src).LastWriteTime -gt (Get-Item $exe).LastWriteTime) {
+  Write-Warning 'HudHelper.cs changed but the running companion holds HudHelper.exe; it compiles on the next -Restart.'
+} elseif (-not (Test-Path $exe) -or (Get-Item $src).LastWriteTime -gt (Get-Item $exe).LastWriteTime) {
   Step 'Compiling HudHelper.exe'
   $fw  = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
   $wmd = Join-Path $env:WINDIR 'System32\WinMetadata'
@@ -112,8 +154,10 @@ if (-not $cfg.PSObject.Properties['calendar']) { $cfg | Add-Member calendar ([ps
 if (-not $cfg.PSObject.Properties['terminal']) { $cfg | Add-Member terminal ([pscustomobject]@{}) }
 if ($TerminalDir) { $cfg.terminal | Add-Member -Force cwd (Resolve-Path $TerminalDir).Path }
 elseif (-not $cfg.terminal.PSObject.Properties['cwd']) { $cfg.terminal | Add-Member cwd (Split-Path $Root -Parent) }
-$utf8 = New-Object Text.UTF8Encoding $false  # no BOM (PS 5.1's -Encoding UTF8 adds one)
-[IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json -Depth 6), $utf8)
+# only rewrite when the content changed: the companion's file mtimes are compared with its start
+# time in step 3, and an identical rewrite every run would make config.json look edited forever
+$cfgJson = $cfg | ConvertTo-Json -Depth 6
+if (-not (Test-Path $cfgPath) -or ((Get-Content $cfgPath -Raw) -ne $cfgJson)) { [IO.File]::WriteAllText($cfgPath, $cfgJson, $utf8) }
 
 # ---------------------------------------------------------------- 6. wallpaper assets
 Step 'Vendoring xterm.js'
@@ -209,7 +253,7 @@ if (-not $NoStartup) {
 
 if (-not $NoStart -and -not $KeepCompanion) {
   Step 'Starting companion'
-  # what the new process runs from; compared on the next run (see step 3)
+  # record what the new process runs from; compared on the next run (see step 3)
   [IO.File]::WriteAllText($stampFile, (Get-CompanionStamp), $utf8)
   Start-Process (Join-Path $env:WINDIR 'System32\wscript.exe') "`"$vbs`""
   Start-Sleep -Seconds 2
