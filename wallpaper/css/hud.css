@@ -398,8 +398,14 @@ textarea.gh-note { border-color: rgb(var(--accent-rgb) / .35); }
 .media-controls .big:hover { background: rgb(255 255 255 / .18); }
 .media-time { font-family: var(--font-figure); font-size: .76em; color: var(--text-faint); min-width: 3em; letter-spacing: .05em; }
 .media-time:last-child { text-align: right; }
-#w-media.idle .media-viz, #w-media.idle .media-progress, #w-media.idle .media-time { visibility: hidden; }
-#w-media.idle .media-title { color: var(--text-dim); }
+/* nothing playing (state.title empty, see media.js renderMeta): hide the whole widget rather
+   than showing a dimmed "Nothing playing" row. #w-media.idle only adds display:none on top of
+   whatever the window manager already set (position/size from the saved layout) — it doesn't
+   touch layout state, so the widget reappears in the same spot once playback resumes. this is
+   independent of the user's own dock show/hide toggle: main.js's `.hidden` class is applied
+   with !important, so an explicitly-hidden widget stays hidden even while music is playing, and
+   an explicitly-shown widget still idle-hides. the two conditions just OR together via CSS. */
+#w-media.idle { display: none; }
 
 /* Overlay style (default): frameless text under the portrait's chin, like the original scene. */
 #w-media.overlay > .win-bar, #w-media.overlay .media-bg, #w-media.overlay .media-art { display: none; }
@@ -423,7 +429,6 @@ textarea.gh-note { border-color: rgb(var(--accent-rgb) / .35); }
 #w-media.overlay:hover .media-controls { opacity: 1; }
 #w-media.overlay .media-controls .big { background: transparent; width: 2.2em; height: 2.2em; }
 #w-media.overlay .media-time { color: rgb(255 255 255 / .5); }
-#w-media.overlay.idle .media-title { color: rgb(255 255 255 / .38); }
 
 /* ---------------------------------------------------------------- dock */
 #dock {
