@@ -4,7 +4,12 @@
 
   const WIDGETS = { show_clock: 'w-clock', show_calendar: 'w-calendar', show_media: 'w-media', show_todo: 'w-todo', show_notifications: 'w-notifications', show_terminal: 'w-terminal' };
 
-  const fileUrl = (v) => (v ? 'file:///' + String(v).replace(/^file:\/+/, '') : '');
+  // an absolute windows path becomes a file url; anything else is left relative to the wallpaper
+  // folder, which resolves the same whether the page is file:// (we) or served by the companion
+  const fileUrl = (v) => {
+    const s = String(v || '').replace(/^file:\/+/, '');
+    return !s ? '' : /^[a-z]:[\\/]/i.test(s) ? 'file:///' + s : s;
+  };
 
   function applyProps(p) {
     const rgb = String(p.schemecolor || '0.92 0.92 0.92').split(' ').map((c) => Math.round(Number(c) * 255));
@@ -32,6 +37,10 @@
 
   onProps(applyProps);
   HUD.scene.start();
+  // still mode (companion/tools/set-lockscreen.mjs): only the background is wanted, and there is
+  // no companion to talk to, so no widget starts and nothing connects
+  if (HUD.still) return;
+  HUD.settingsPanel.start();
   HUD.windows.start();
   HUD.clock.start();
   HUD.calendar.start();

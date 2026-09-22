@@ -1,0 +1,224 @@
+/*
+ * In-HUD settings panel: every wallpaper engine property, editable from the wallpaper itself.
+ *
+ * Wallpaper engine's own properties panel only exists when the project runs inside we; opened
+ * through the companion (a browser, or a we copy that has drifted from this folder) there is
+ * no way to reach a property at all. This panel lists the same properties, from the schema
+ * below, and stores what you change as overrides (HUD.settings in core.js): they win over we's
+ * panel and live in the companion store, so the look is the same either way and survives
+ * reloads. A per-row ↺ drops one override back to whatever we or project.json says.
+ *
+ * SCHEMA mirrors project.json's `properties` (same keys, labels, ranges, options, defaults);
+ * companion/tools/check-props.mjs fails when the two disagree.
+ */
+HUD.settingsPanel = (function () {
+  const { $, h } = HUD;
+
+  // `when: [key, value]` mirrors project.json's `"condition": "key.value == value"`
+  const SCHEMA = [
+    { group: 'Background' },
+    { key: 'use_theme', text: 'Dark Girl background (audio responsive)', type: 'bool', value: true },
+    { key: 'theme_colored', text: 'Theme: colored', type: 'bool', value: false, when: ['use_theme', true] },
+    { key: 'theme_earring', text: 'Theme: earring', type: 'bool', value: true, when: ['use_theme', true] },
+    { key: 'theme_motion', text: 'Theme: motion', type: 'bool', value: true, when: ['use_theme', true] },
+    { key: 'theme_audio', text: 'Theme: sound responsive', type: 'bool', value: true, when: ['use_theme', true] },
+    { key: 'theme_glitch', text: 'Theme: glitch intensity (%)', type: 'slider', min: 0, max: 100, value: 25, when: ['use_theme', true], unit: '%', test: true },
+    { key: 'theme_brightness', text: 'Theme: background brightness', type: 'slider', min: 40, max: 120, value: 100, when: ['use_theme', true], unit: '%' },
+    { key: 'background_image', text: 'Background image', type: 'file', fileType: 'image', value: '', when: ['use_theme', false] },
+    { key: 'background_video', text: 'Background video (overrides image)', type: 'file', fileType: 'video', value: '', when: ['use_theme', false] },
+    { key: 'background_blur', text: 'Background blur', type: 'slider', min: 0, max: 40, value: 0, when: ['use_theme', false], unit: 'px' },
+    { key: 'background_dim', text: 'Background dim', type: 'slider', min: 0, max: 90, value: 0, unit: '%' },
+    { group: 'Appearance' },
+    { key: 'schemecolor', text: 'Focus accent color', type: 'color', value: '0.92 0.92 0.92' },
+    { key: 'panel_opacity', text: 'Panel opacity', type: 'slider', min: 20, max: 100, value: 80, unit: '%' },
+    { key: 'ui_scale', text: 'UI scale (%)', type: 'slider', min: 60, max: 160, value: 100, unit: '%' },
+    { key: 'terminal_font_size', text: 'Terminal font size', type: 'slider', min: 10, max: 28, value: 15, unit: 'px' },
+    { key: 'terminal_hints', text: 'Terminal: shortcut hints', type: 'combo', value: 'contextual', options: [
+      { label: 'Contextual (retire once learned)', value: 'contextual' },
+      { label: 'Show all', value: 'show' },
+      { label: 'Off', value: 'off' } ] },
+    { key: 'clock_24h', text: '24-hour clock', type: 'bool', value: false },
+    { key: 'clock_seconds', text: 'Show seconds', type: 'bool', value: false },
+    { key: 'media_panel', text: 'Now playing: panel style (off = overlay)', type: 'bool', value: false },
+    { group: 'Widgets' },
+    { key: 'show_clock', text: 'Widget: clock', type: 'bool', value: true },
+    { key: 'show_calendar', text: 'Widget: calendar', type: 'bool', value: true },
+    { key: 'show_media', text: 'Widget: now playing', type: 'bool', value: true },
+    { key: 'show_todo', text: 'Widget: todos & notes', type: 'bool', value: true },
+    { key: 'show_notifications', text: 'Widget: notifications', type: 'bool', value: true },
+    { key: 'show_terminal', text: 'Widget: terminal', type: 'bool', value: true },
+  ];
+  const FIELDS = SCHEMA.filter((s) => s.key);
+
+  // the schema is the one source of the browser defaults (core.js merges them under we's values)
+  HUD.settings.defineDefaults(Object.fromEntries(FIELDS.map((s) => [s.key, s.value])));
+  HUD.settings.load();
+
+  // ---------------------------------------------------------------- value plumbing
+  // we hands colors over as "r g b" floats in 0..1; <input type=color> wants #rrggbb
+  const toHex = (v) => '#' + String(v || '0.92 0.92 0.92').split(' ').map((c) => Math.round(Math.max(0, Math.min(1, Number(c))) * 255).toString(16).padStart(2, '0')).join('');
+  const fromHex = (hex) => [1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(3).replace(/\.?0+$/, '')).join(' ');
+  // we stores file properties as paths relative to the project; a typed absolute path works too
+  const fileLabel = (v) => String(v || '').replace(/^file:\/+/, '');
+
+  const rows = {};   // key -> { el, control, readout, resetBtn, field }
+  let panel, status, editing = null, inputTarget = null;
+
+  function visible(field, p) { return !field.when || p[field.when[0]] === field.when[1]; }
+
+  function controlFor(field) {
+    const p = HUD.props;
+    switch (field.type) {
+      case 'bool': {
+        const cb = h('input', { type: 'checkbox', class: 'settings-switch' });
+        cb.checked = p[field.key] !== false;
+        cb.addEventListener('change', () => HUD.settings.set(field.key, cb.checked));
+        return { control: h('label', { class: 'settings-switch-wrap' }, cb, h('span', { class: 'settings-knob' })), read: () => { cb.checked = HUD.props[field.key] !== false; } };
+      }
+      case 'slider': {
+        const r = h('input', { type: 'range', min: field.min, max: field.max, step: 1, class: 'settings-range no-drag' });
+        r.value = Number(p[field.key]);
+        const readout = h('span', { class: 'settings-readout' });
+        const show = () => { readout.textContent = `${r.value}${field.unit || ''}`; };
+        r.addEventListener('input', () => { show(); HUD.settings.set(field.key, Number(r.value)); });
+        show();
+        return { control: h('span', { class: 'settings-slider' }, r, readout), read: () => { r.value = Number(HUD.props[field.key]); show(); } };
+      }
+      case 'combo': {
+        const sel = h('select', { class: 'settings-select no-drag' }, field.options.map((o) => h('option', { value: o.value }, o.label)));
+        sel.value = String(p[field.key]);
+        sel.addEventListener('change', () => HUD.settings.set(field.key, sel.value));
+        return { control: sel, read: () => { sel.value = String(HUD.props[field.key]); } };
+      }
+      case 'color': {
+        const c = h('input', { type: 'color', class: 'settings-color no-drag' });
+        c.value = toHex(p[field.key]);
+        c.addEventListener('input', () => HUD.settings.set(field.key, fromHex(c.value)));
+        return { control: c, read: () => { c.value = toHex(HUD.props[field.key]); } };
+      }
+      case 'file': {
+        // a path box rather than a picker: a wallpaper cannot browse the disk, and we's own
+        // picker only exists inside we. relative to the wallpaper folder, or absolute
+        const t = h('input', { type: 'text', class: 'hud-input settings-text', placeholder: `${field.fileType} path, e.g. C:\\Users\\you\\Pictures\\bg.${field.fileType === 'video' ? 'mp4' : 'jpg'}`, spellcheck: 'false' });
+        t.value = fileLabel(p[field.key]);
+        const commit = () => { const v = t.value.trim(); if (v !== fileLabel(HUD.props[field.key])) HUD.settings.set(field.key, v); };
+        t.addEventListener('change', commit);
+        t.addEventListener('blur', commit);
+        t.addEventListener('focus', () => { editing = t; });
+        return { control: t, read: () => { if (document.activeElement !== t) t.value = fileLabel(HUD.props[field.key]); }, commit };
+      }
+      default: return { control: h('span'), read: () => {} };
+    }
+  }
+
+  // one synthetic kick so the glitch strength can be judged without music (outside we there is
+  // no audio feed at all, so this is the only way to see it there). decays like a real beat
+  function testGlitch() {
+    const a = HUD.audio;
+    a.beat = 1; a.treble = 0.8;
+    let last = performance.now();
+    const tick = (now) => {
+      const dt = now - last; last = now;
+      a.beat *= Math.pow(0.75, dt / 40); a.treble *= Math.pow(0.85, dt / 40);
+      if (a.beat > 0.02) requestAnimationFrame(tick); else { a.beat = 0; a.treble = 0; }
+    };
+    requestAnimationFrame(tick);
+  }
+
+  function buildRow(field) {
+    const { control, read, commit } = controlFor(field);
+    const resetBtn = h('button', { class: 'settings-reset bar-btn icon', title: 'Back to Wallpaper Engine / default', onclick: () => HUD.settings.reset(field.key) }, '\u21BA');
+    const extras = [];
+    if (field.test) extras.push(h('button', { class: 'bar-btn settings-test', title: 'Fire one beat to preview the glitch at this strength', onclick: testGlitch }, 'Test'));
+    const el = h('div', { class: 'settings-row', 'data-key': field.key },
+      h('label', { class: 'settings-label' }, field.text),
+      h('span', { class: 'settings-control' }, control, ...extras),
+      resetBtn);
+    rows[field.key] = { el, read, resetBtn, field, commit };
+    return el;
+  }
+
+  // ---------------------------------------------------------------- lock screen
+  // renders the background as a still (see companion/tools/set-lockscreen.mjs) and makes it the
+  // windows lock screen picture. the companion answers when the tool is done, or not at all
+  // when it predates the command
+  async function setLockScreen(btn) {
+    btn.disabled = true;
+    setStatus('Rendering the lock screen picture…');
+    const r = await HUD.request({ t: 'lockscreen.set' }, 90000);
+    btn.disabled = false;
+    if (!r) setStatus(HUD.isConnected() ? 'No answer: the running companion predates this (restart it, or run node companion/tools/set-lockscreen.mjs).' : 'Companion offline.', true);
+    else if (r.error) setStatus(`Lock screen: ${r.error}`, true);
+    else setStatus('Lock screen updated. Win+L to see it.');
+  }
+
+  function setStatus(text, isError) {
+    status.textContent = text || '';
+    status.classList.toggle('error', !!isError);
+    status.classList.toggle('hidden', !text);
+  }
+
+  // ---------------------------------------------------------------- panel
+  function build() {
+    const closeBtn = h('button', { class: 'bar-btn icon', title: 'Close (Esc)', onclick: close }, '\u2715');
+    const resetAll = h('button', { class: 'bar-btn', title: 'Drop every override; Wallpaper Engine / project defaults apply again', onclick: () => HUD.settings.resetAll() }, 'Reset all');
+    const lockBtn = h('button', { class: 'bar-btn settings-lock' }, 'Set as lock screen');
+    lockBtn.addEventListener('click', () => setLockScreen(lockBtn));
+    status = h('div', { class: 'settings-status hidden' });
+    const body = h('div', { class: 'win-body settings-body' },
+      h('p', { class: 'settings-note' }, 'Changes apply at once and are saved in the companion. They override the Wallpaper Engine properties panel; ', h('span', { class: 'settings-mark' }, '\u25CF'), ' marks an override, \u21BA drops it.'));
+    for (const s of SCHEMA) {
+      if (s.group) body.append(h('h3', { class: 'settings-group' }, s.group));
+      else body.append(buildRow(s));
+    }
+    body.append(h('div', { class: 'settings-foot' }, h('span', { class: 'settings-foot-text' }, 'Lock screen: the background as it looks now, without the widgets. Windows adds the day, date and time.'), lockBtn), status);
+    panel = h('div', { id: 'settings', class: 'settings hidden', onmousedown: (e) => { if (e.target === panel) close(); } },
+      h('section', { class: 'win settings-win no-drag', 'data-minw': '0' },
+        h('header', { class: 'win-bar' }, h('span', { class: 'win-title' }, 'Settings'), h('span', { class: 'spacer' }), resetAll, closeBtn),
+        body));
+    document.body.append(panel);
+
+    // relayed keys (we) for the path boxes; esc closes from either key path
+    inputTarget = HUD.input.register({
+      el: panel,
+      accepts: (t) => t.matches('input[type=text]'),
+      onBlur: () => { if (editing) { commitPaths(); editing = null; } },
+      onKey: (k) => {
+        if (k.vk === 27) { close(); return; }
+        if (editing) HUD.input.editText(editing, k, { onEscape: close });
+      },
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !panel.classList.contains('hidden')) { e.preventDefault(); close(); } });
+  }
+
+  // reflect the effective values and which of them are overrides; rows whose condition fails hide
+  function refresh() {
+    const p = HUD.props, o = HUD.settings.get();
+    for (const r of Object.values(rows)) {
+      r.read();
+      r.el.classList.toggle('hidden', !visible(r.field, p));
+      r.el.classList.toggle('overridden', r.field.key in o);
+    }
+  }
+
+  function open() { panel.classList.remove('hidden'); refresh(); $('#dock-settings').classList.add('active'); }
+  // the path boxes save on change/blur; a relayed-key session (we) never fires those, so the
+  // panel commits them itself whenever the keyboard leaves
+  function commitPaths() { for (const r of Object.values(rows)) r.commit && r.commit(); }
+
+  function close() {
+    if (editing) { commitPaths(); editing = null; }
+    if (HUD.input.active() === inputTarget) HUD.input.blur();
+    panel.classList.add('hidden');
+    $('#dock-settings').classList.remove('active');
+  }
+  const toggle = () => (panel.classList.contains('hidden') ? open() : close());
+
+  function start() {
+    build();
+    $('#dock-settings').addEventListener('click', toggle);
+    HUD.onProps(() => { if (!panel.classList.contains('hidden')) refresh(); });
+  }
+
+  return { start, open, close, toggle, SCHEMA };
+})();
