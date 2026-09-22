@@ -6,7 +6,11 @@
  * Also owns the audio feed (HUD.audio) for anything else that wants to react.
  * Falls back to plain stacked <img> layers if WebGL / textures are unavailable.
  */
-HUD.audio = { bass: 0, bassAvg: 0, beat: 0, treble: 0, level: 0, bands: new Float32Array(64) };
+// lastAt: performance.now() of the newest sample from wallpaper engine (0 = none yet); lastLoudAt:
+// the newest one that carried real sound (a band above 2%, before the automatic gain). the settings panel reads both to tell
+// no feed at all (we's audio recording off) from a feed of silence (we recording a device nothing
+// plays through) from music that is simply quiet
+HUD.audio = { bass: 0, bassAvg: 0, beat: 0, treble: 0, level: 0, bands: new Float32Array(64), lastAt: 0, lastLoudAt: 0 };
 
 HUD.scene = (function () {
   const THEME = 'themes/darkgirl/';
@@ -171,23 +175,41 @@ HUD.scene = (function () {
     if (typeof window.wallpaperRegisterAudioListener !== 'function') return;
     const a = HUD.audio;
     const ease = (prev, next) => (next > prev ? prev + (next - prev) * 0.6 : prev * 0.88);
+    // automatic gain: the feed is post-mix, so a player whose own volume sits low (speakers
+    // with a hardware knob invite that) delivers peaks of a few percent, and a beat detector
+    // tuned for full-scale music never fires. the bands are scaled by the loudest recent
+    // level instead: `peak` follows the raw maximum and decays over ~15s, gain is capped at
+    // 10x so silence and noise are not pumped up into fake kicks. seen 2026-09-22: spotify at
+    // ~8% peak through pebble speakers, glitch dead until the test button
+    let peak = 0;
     window.wallpaperRegisterAudioListener((arr) => {
+      a.lastAt = performance.now();
       // 128 values: 64 left + 64 right, low -> high frequency
-      let bass = 0, treble = 0, sum = 0;
+      let bass = 0, treble = 0, sum = 0, rawMax = 0;
+      for (let i = 0; i < 64; i++) rawMax = Math.max(rawMax, (arr[i] + arr[i + 64]) / 2);
+      peak = Math.max(rawMax, peak * 0.998);
+      const gain = 1 / Math.max(0.1, peak);
       for (let i = 0; i < 64; i++) {
-        const x = Math.min(1, (arr[i] + arr[i + 64]) / 2);
+        const raw = (arr[i] + arr[i + 64]) / 2;
+        if (raw > 0.02) a.lastLoudAt = a.lastAt; // raw, not gained: the settings hint wants the true level
+        const x = Math.min(1, raw * gain);
         a.bands[i] = a.bands[i] * 0.5 + x * 0.5;
         sum += x;
         if (i < 6) bass += x;
         if (i >= 36 && i < 56) treble += x;
       }
-      a.bass = ease(a.bass, Math.min(1, (bass / 6) * 1.4));
+      const bassNow = Math.min(1, (bass / 6) * 1.4);
+      a.bass = ease(a.bass, bassNow);
       a.treble = ease(a.treble, Math.min(1, (treble / 20) * 2.5));
       a.level = ease(a.level, Math.min(1, (sum / 64) * 2));
-      // Beat = bass spiking above its own recent average. Loud, sustained music keeps a
-      // high average, so only real kicks register; decays quickly between hits.
-      a.bassAvg += (a.bass - a.bassAvg) * 0.04;
-      const spike = Math.max(0, Math.min(1, (a.bass - a.bassAvg - 0.08) * 3));
+      // beat = bass jumping above its own ~1s average, measured relative to that average (a
+      // kick lifts the bass 30-100% over the sustain around it whatever the absolute level),
+      // from the unsmoothed bass so the transient is not blunted twice. loud sustained music
+      // keeps a high average, so only real kicks register; decays quickly between hits.
+      // a fixed margin on the absolute level (the old rule) never fired on moderate signals
+      a.bassAvg += (bassNow - a.bassAvg) * 0.04;
+      // the 0.08 floor keeps noise transients in near-silence from reading as full kicks
+      const spike = Math.max(0, Math.min(1, (bassNow / Math.max(0.08, a.bassAvg) - 1.25) * 2));
       a.beat = Math.max(spike, a.beat * 0.75);
     });
   }
