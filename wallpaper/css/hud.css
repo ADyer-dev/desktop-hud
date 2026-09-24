@@ -284,15 +284,28 @@ body.layout-locked .term-hints { cursor: default; }
 /* ---------------------------------------------------------------- todo / notes */
 .tab-body { display: flex; flex-direction: column; }
 .todo-list { margin-top: .5em; overflow-y: auto; flex: 1; }
-.todo-item { display: flex; align-items: flex-start; gap: .7em; padding: .5em .15em; border-bottom: 1px solid rgb(255 255 255 / .04); }
+.todo-list > .todo-item { border-bottom: 1px solid rgb(255 255 255 / .04); }
+/* a task is a row plus, when it has subtasks or an open add box, a nested .todo-subs list (todo.js renderInto) */
+.todo-row { display: flex; align-items: flex-start; gap: .7em; padding: .5em .15em; }
+/* subtasks nest without limit: each level steps in under its parent's text behind a faint rail */
+.todo-subs { margin-left: 1.75em; padding-bottom: .2em; border-left: 1px solid rgb(255 255 255 / .08); }
+.todo-subs .todo-row { padding: .3em .15em .3em .65em; }
 .todo-check { width: 1.1em; height: 1.1em; margin-top: .15em; border-radius: 50%; border: 1.5px solid var(--text-faint); flex: none; display: grid; place-items: center; font-size: .7em; color: #111; transition: all .15s; }
 .todo-check:hover { border-color: var(--text); }
-.todo-item.done .todo-check { background: #eee; border-color: #eee; }
+/* child combinators: a done parent's own row only; its subtasks carry their own .done */
+.todo-item.done > .todo-row > .todo-check { background: #eee; border-color: #eee; }
 .todo-text { flex: 1; word-break: break-word; }
-.todo-item.done .todo-text { color: var(--text-faint); text-decoration: line-through; }
-.todo-del { opacity: 0; color: var(--text-faint); font-size: .85em; }
-.todo-item:hover .todo-del { opacity: 1; }
+.todo-item.done > .todo-row > .todo-text { color: var(--text-faint); text-decoration: line-through; }
+/* done/total of the direct subtasks; inline-block so the parent's strike-through does not run through it */
+.todo-progress { display: inline-block; margin-left: .55em; font-family: var(--font-figure); font-size: .8em; color: var(--text-faint); letter-spacing: 0; }
+.todo-sub, .todo-del { opacity: 0; color: var(--text-faint); font-size: .85em; }
+.todo-sub { font-size: 1.05em; line-height: 1; }
+.todo-row:hover .todo-sub, .todo-row:hover .todo-del { opacity: 1; }
+.todo-sub:hover { color: var(--text); }
 .todo-del:hover { color: var(--danger); }
+/* the inline "add a subtask" box, one per open task at a time */
+.todo-add-row { padding: .15em .15em .35em .65em; }
+.todo-add-row .hud-input { padding: .4em .65em; font-size: .95em; }
 .notes-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(150px * var(--scale)), 1fr)); gap: .6em; overflow-y: auto; flex: 1; align-content: start; }
 /* notes in one grid row share its height: keep the tools pinned to the bottom of the taller card */
 .note { position: relative; border-radius: 9px; padding: .35em; background: var(--note, #eee); display: flex; flex-direction: column; }

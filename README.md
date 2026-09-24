@@ -195,9 +195,13 @@ Code) don't take the mouse away: dragging over them still selects and copies as 
 shell, and the wheel still scrolls the app.
 
 **Todo / Notes / Issues.** Ctrl+Tab switches tabs, Tab moves between fields, Esc or clicking
-elsewhere releases the keyboard. Todo box: Enter adds. Notes: Enter = newline, Ctrl+N = new
-note. Long text wraps and the box grows with it (then scrolls, keeping the caret in view).
-Closing the last terminal spawns a fresh one.
+elsewhere releases the keyboard. Todo box: Enter adds. Tasks nest: the **+** on a row opens a
+box under it (Tab reaches it too), Enter adds a subtask and keeps the box open for the next
+one, Esc closes it. Subtasks nest as deep as you like and a parent shows how many of its own
+are done. Checking a task checks everything under it; reopening a subtask reopens the tasks
+above it; deleting a task takes its subtasks with it; Clear done prunes at every level.
+Notes: Enter = newline, Ctrl+N = new note. Long text wraps and the box grows with it (then
+scrolls, keeping the caret in view). Closing the last terminal spawns a fresh one.
 
 **Calendar.** The wheel scrolls the agenda anywhere over the widget. From the keyboard
 (Ctrl+` to the widget): ↑↓ and PgUp/PgDn scroll, ← → change the month, Home jumps to today,
