@@ -289,7 +289,7 @@ of 3.1 GB, so a game gets it back) and reloads it on the next draft. Config, all
   "llm": {
     "enabled": true,
     "model": "models/Qwen3.5-4B-Q4_K_M.gguf",
-    "sleepSeconds": 300,
+    "sleepSeconds": 30,
     "gpuLayers": 99,
     "sampling": { "temperature": 0, "topP": 0.8, "topK": 20, "minP": 0, "presencePenalty": 1.5 }
   }

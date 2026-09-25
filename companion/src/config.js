@@ -61,7 +61,7 @@ export const DEFAULTS = {
     server: 'runtime/llama/llama-server.exe', // relative to companion/
     model: 'models/Qwen3.5-4B-Q4_K_M.gguf',    // relative to companion/
     port: 17866,
-    sleepSeconds: 300, // idle seconds before llama-server unloads the model (frees vram, ~1.6 s to wake)
+    sleepSeconds: 30, // idle seconds before llama-server unloads the model (frees vram, ~1.6 s to wake)
     gpuLayers: 99,     // 0 = cpu only (about 4 s per draft instead of 0.5 s)
     // prompt window. the model itself takes 262k; routing across 12 hinted repos with their live
     // label lists measured 1.4k tokens, plus the 500-token reply, so 4096 leaves room for ~30
