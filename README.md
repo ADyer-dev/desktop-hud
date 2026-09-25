@@ -308,6 +308,33 @@ scores a model, prompt or sampling change against the fixture set (the shipped s
 25/30 exact label sets; how the choice was made is in `docs/research/`). Windows voice typing (Win+H) cannot type into a wallpaper; dictating a
 note goes through the push-to-talk chord instead (see **Voice notes** below).
 
+### Staying out of the way
+
+The model is background work and loses every contest with what you are doing. On spawn the
+companion puts `llama-server` in the Idle priority class, and once the model has loaded
+`companion/helper/LowPri.exe` (compiled by `install.ps1`) marks the process EcoQoS (Windows
+schedules it onto the E-cores whenever the P-cores have foreground work), sets its memory
+priority to low (its pages are evicted first) and its WDDM scheduling class to idle (its GPU
+work packets go last). The server's own threads run low (`--prio -1`) and are capped. Before
+a draft, once our own GPU work has been quiet for two seconds, the companion asks
+`nvidia-smi` for utilization and the shell whether a full-screen app owns the display; it
+waits up to `gpuWaitSeconds` for the GPU to come free and then refuses the draft ("the gpu
+is busy with another program") instead of contending. After `sleepSeconds` idle the weights
+leave VRAM and RAM (0.2 GB and 0.4 GB stay for the process, at 0 % CPU). Config, all optional:
+
+```json
+{
+  "llm": {
+    "yield": { "lowPriority": true, "threads": 8, "gpuBusyPct": 70, "gpuWaitSeconds": 10 }
+  }
+}
+```
+
+`threads: 0` lets llama-server pick (all cores); `gpuBusyPct: 0` never checks the GPU;
+`lowPriority: false` leaves the process at normal priority.
+`node companion/tools/model-matrix-bench.mjs <manifest.json> --route --cpu` scores a list of
+GGUFs on the fixtures and measures each one's loaded and asleep footprint.
+
 ### Code-grounded drafts
 
 The short draft is what the note says; the second stage is what the code says. When the

@@ -75,6 +75,12 @@ export const DEFAULTS = {
     // labels (measured identical) and only shapes the title and body text. seed: fixed integer for
     // reproducible drafts (the bench sets one), omit for a random seed per draft. (docs/research/)
     sampling: { temperature: 0, topP: 0.8, topK: 20, minP: 0, presencePenalty: 1.5, repeatPenalty: 1.0 },
+    // staying out of the way (src/yield.js): llama-server runs at idle cpu priority with
+    // ecoqos, low memory priority and idle gpu scheduling (helper/LowPri.exe), its threads
+    // capped, and a draft waits up to gpuWaitSeconds for another program to release the gpu
+    // (utilization at or above gpuBusyPct, or a full-screen app) before refusing. threads 0 =
+    // llama-server's own default (all cores); gpuBusyPct 0 = never check
+    yield: { lowPriority: true, threads: 8, gpuBusyPct: 70, gpuWaitSeconds: 10 },
     // second stage: explore the repo's local checkout (github.repoRoots) with read-only tools
     // and rewrite the draft body with where to look, the likely cause and an approach. runs
     // after the classifier's instant draft; the form is usable throughout. off, or no checkout

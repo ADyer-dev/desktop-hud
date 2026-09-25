@@ -127,6 +127,7 @@ function Get-CompanionStamp {
 }
 $pidFile   = Join-Path $Companion 'data\companion.pid'
 $stampFile = Join-Path $Companion 'data\companion.stamp'
+New-Item -ItemType Directory -Force (Split-Path $stampFile) | Out-Null  # fresh clone: config.js creates data/ only once the companion runs
 $running = $null
 if (Test-Path $pidFile) {
   $old = Get-Content $pidFile -ErrorAction SilentlyContinue
@@ -180,6 +181,15 @@ if ($KeepCompanion -and (Test-Path $exe) -and (Get-Item $src).LastWriteTime -gt 
   & (Join-Path $fw 'csc.exe') -nologo -target:winexe -optimize "-out:$exe" -r:System.Windows.Forms.dll `
     "-r:$fw\System.Runtime.dll" "-r:$fw\System.Runtime.InteropServices.WindowsRuntime.dll" "-r:$wmd\Windows.Foundation.winmd" "-r:$wmd\Windows.Media.winmd" "-r:$wmd\Windows.Storage.winmd" $src
   if ($LASTEXITCODE) { throw 'helper compile failed' }
+}
+# LowPri.exe: marks llama-server as background work (ecoqos, low memory priority, idle gpu
+# scheduling) and reports the shell's full-screen state; see companion/src/yield.js
+$lpSrc = Join-Path $Companion 'helper\LowPri.cs'
+$lpExe = Join-Path $Companion 'helper\LowPri.exe'
+if (-not (Test-Path $lpExe) -or (Get-Item $lpSrc).LastWriteTime -gt (Get-Item $lpExe).LastWriteTime) {
+  Step 'Compiling LowPri.exe'
+  & (Join-Path (Join-Path $env:WINDIR 'Microsoft.NET\Framework644.0.30319') 'csc.exe') -nologo -target:exe -optimize "-out:$lpExe" $lpSrc
+  if ($LASTEXITCODE) { throw 'LowPri compile failed' }
 }
 
 # ---------------------------------------------------------------- 5. config + token

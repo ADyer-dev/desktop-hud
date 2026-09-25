@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT } from './config.js';
+import { serverArgs, lowerPriority, waitForGpu } from './yield.js';
 
 // local drafting model behind the issues tab's capture box: one short note in, an issue draft
 // out. supervises a llama-server child on loopback (portable llama.cpp build, see install.ps1)
@@ -130,28 +131,17 @@ export class Llm extends EventEmitter {
   start() {
     if (this.proc || this.stopped) return;
     if (!this.configured) { this.log(`llm: off (${this.reason})`); this.#set('off', this.reason); return; }
-    const args = [
-      '--model', this.model, '--host', '127.0.0.1', '--port', String(this.cfg.port),
-      '-ngl', String(this.cfg.gpuLayers), '-c', String(this.cfg.contextTokens), '-np', '1',
-      // the gguf's own chat template with thinking off: qwen3.5 thinks by default and its card says
-      // only the template's enable_thinking switch turns that off (the /nothink soft switch is not
-      // supported), which is what --reasoning off sets; the per-request chat_template_kwargs below
-      // repeats it so a server default cannot flip it back. no reasoning-preserve (granite errors
-      // under a grammar with it), no web ui, and the idle unload that keeps vram free for games
-      '--jinja', '--reasoning', 'off', '--no-reasoning-preserve', '--no-webui', '--flash-attn', 'on',
-      // prompt cache across the turns of an exploration (enrich.js): a turn only re-reads the
-      // tokens after the longest cached prefix, so the system prompt + repo map are paid once
-      '--cache-reuse', '256',
-      // mixture-of-experts models bigger than vram: the expert weights of the first N layers
-      // live in system ram (the 3B active parameters keep it fast); dense models ignore it
-      ...(Number(this.cfg.cpuMoeLayers) > 0 ? ['--n-cpu-moe', String(this.cfg.cpuMoeLayers)] : []),
-      ...(this.cfg.sleepSeconds > 0 ? ['--sleep-idle-seconds', String(this.cfg.sleepSeconds)] : []),
-    ];
+    // the flags (chat template with thinking off, idle unload, moe offload, low priority and
+    // thread cap) are built in yield.js so the bench and the companion share one definition
+    const args = serverArgs(this.cfg, this.model);
     let proc;
     try {
       proc = spawn(this.server, args, { cwd: path.dirname(this.server), stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
     } catch (e) { this.#set('error', `could not start llama-server: ${e.message}`); return; }
     this.proc = proc;
+    // background work from the first instruction: idle cpu class, ecoqos, low memory priority,
+    // idle gpu scheduling (yield.js). the user's foreground apps always win
+    if (this.cfg.yield?.lowPriority) lowerPriority(proc.pid, this.log, false);
     this.#set('starting');
     this.log(`llm: starting llama-server (${path.basename(this.model)}, port ${this.cfg.port})`);
     // stderr is the server log; keep the last few lines for the crash message, never the token
@@ -180,6 +170,9 @@ export class Llm extends EventEmitter {
         const r = await fetch(`${this.#base}/health`, { signal: AbortSignal.timeout(2000) });
         if (r.ok) {
           this.lastUsed = Date.now(); // load counts as use: the idle clock starts now
+          // the full background treatment now that the cuda context exists and llama-server's
+          // own startup priority change is behind us (yield.js)
+          if (this.cfg.yield?.lowPriority) lowerPriority(proc.pid, this.log);
           this.#set('ready');
           this.log(`llm: ready in ${Date.now() - t0} ms`);
           return;
@@ -261,6 +254,9 @@ export class Llm extends EventEmitter {
     if (this.state === 'off') throw new LlmError(`drafting is off: ${this.reason}`);
     if (this.state === 'error') throw new LlmError(`drafting model failed: ${this.reason}`);
     if (this.state === 'starting') throw new LlmError('the drafting model is still starting, try again in a moment');
+    // another program has the gpu (a game, a render, a full-screen app): wait a little, then
+    // refuse rather than wake the model into its vram and time slices (yield.js)
+    if (!this.busy && !(await waitForGpu(this.cfg.yield, this.lastUsed, this.log))) throw new LlmError('the gpu is busy with another program, try again when it is done');
     this.busy++;
     let res;
     try {
