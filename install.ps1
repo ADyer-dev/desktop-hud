@@ -108,9 +108,12 @@ if (-not $NoLlm) {
 # a companion started elsewhere (logon shortcut, start-companion.vbs) has no matching record, so
 # the fallback compares file mtimes with the process start time and refreshes the record when
 # nothing is newer - a stale record alone must never look like a change.
+# HudHelper.exe's sources: MediaSessionPicker.cs and AudioAnalyzer.cs are the pure halves
+# (unit tests: helper\tests\run-tests.ps1), AudioLoopback.cs the loopback audio capture
+$HelperSources = @('HudHelper.cs', 'MediaSessionPicker.cs', 'AudioAnalyzer.cs', 'AudioLoopback.cs') | ForEach-Object { Join-Path $Companion "helper\$_" }
 function Get-CompanionFiles {
   $files = @(Get-ChildItem (Join-Path $Companion 'src') -Filter *.js -File | Sort-Object Name | ForEach-Object { $_.FullName })
-  $files += (Join-Path $Companion 'package-lock.json'), (Join-Path $Companion 'helper\HudHelper.cs'), (Join-Path $Companion 'helper\MediaSessionPicker.cs'), (Join-Path $Companion 'config.json')
+  $files += @(Join-Path $Companion 'package-lock.json') + $HelperSources + @(Join-Path $Companion 'config.json')
   $files | Where-Object { Test-Path $_ }
 }
 function Get-CompanionStamp {
@@ -170,8 +173,7 @@ if ($running -and $Restart) {
 }
 
 # ---------------------------------------------------------------- 4. native helper (keyboard relay, clipboard, media keys)
-# MediaSessionPicker.cs is the helper's pure session-picking half (unit tests: helper\tests\run-tests.ps1)
-$srcs = @((Join-Path $Companion 'helper\HudHelper.cs'), (Join-Path $Companion 'helper\MediaSessionPicker.cs'))
+$srcs = $HelperSources
 $exe = Join-Path $Companion 'helper\HudHelper.exe'
 $srcTime = ($srcs | ForEach-Object { (Get-Item $_).LastWriteTime } | Measure-Object -Maximum).Maximum
 if ($KeepCompanion -and (Test-Path $exe) -and $srcTime -gt (Get-Item $exe).LastWriteTime) {

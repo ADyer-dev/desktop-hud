@@ -19,6 +19,7 @@
 //   stdin : capture 1|0 | media playpause|next|prev [id] | seek <seconds> [id] | follow [id] | sessions
 //           clipset <base64 utf8> | clipget
 //           ptt <vk> <mods ctrl=1 alt=2 shift=4> <anywhere 0|1> <maxSeconds> | ptt off
+//           audio on|off (loopback of the default output device, never the microphone; off by default)
 //   stdout: {"t":"key",...} | {"t":"fg","desktop":true} | {"t":"clip","text":"..."} | {"t":"ready"}
 //           {"t":"media","active":true,"id":"...",...,"followed":"<id or empty>","sources":[{"id","app","title","artist","status"}]}
 //           {"t":"sessions","handlers":n,"sources":[...+ position, duration, lastUpdated]} (debug dump)
@@ -27,9 +28,11 @@
 //   a command without an id acts on the followed session; "follow" with no id returns to the automatic pick.
 //           {"t":"voice","phase":"start"} | {"t":"voice","phase":"stop","path":"<wav or empty>","ms":n}
 //           {"t":"voice","phase":"error","message":"..."}
+//           {"t":"audio","active":true,"b":[16 bands 0..1],"bass","mid","treble","lvl","beat"} at ~30 Hz while
+//           sound plays | {"t":"audio","active":false} once after 2 s of silence (AudioLoopback.cs)
 //
 // Build: see install.ps1 (references System32\WinMetadata for the media APIs; compiled together
-// with MediaSessionPicker.cs).
+// with MediaSessionPicker.cs, AudioAnalyzer.cs and AudioLoopback.cs).
 
 using System;
 using System.Collections.Concurrent;
@@ -45,7 +48,7 @@ using Windows.Foundation;
 using Windows.Media.Control;
 using Windows.Storage.Streams;
 
-static class HudHelper
+static partial class HudHelper
 {
     const int WH_KEYBOARD_LL = 13;
     const int WM_KEYDOWN = 0x0100, WM_SYSKEYDOWN = 0x0104;
@@ -116,6 +119,12 @@ static class HudHelper
         voice.IsBackground = true;
         voice.Start();
 
+        // loopback audio feed (AudioLoopback.cs): same mta pattern, idle until "audio on"
+        var loopback = new Thread(LoopbackLoop);
+        loopback.SetApartmentState(ApartmentState.MTA);
+        loopback.IsBackground = true;
+        loopback.Start();
+
         using (var proc = Process.GetCurrentProcess())
         using (var mod = proc.MainModule)
             SetWindowsHookEx(WH_KEYBOARD_LL, hookProc, GetModuleHandle(mod.ModuleName), 0);
@@ -138,6 +147,7 @@ static class HudHelper
                 switch (cmd) {
                     case "capture": capture = arg == "1"; break;
                     case "ptt": SetPushToTalk(arg); break;
+                    case "audio": SetLoopback(arg); break;
                     case "media": { string id; string action = MediaSessionPicker.SplitId(arg, out id); Media(action, id); break; }
                     case "seek": { string id; string sec = MediaSessionPicker.SplitId(arg, out id); Seek(double.Parse(sec, CultureInfo.InvariantCulture), id); break; }
                     case "follow": Follow(arg); break;
@@ -533,6 +543,8 @@ static class HudHelper
     [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IMMDevice {
         void Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
+        void OpenPropertyStore(int access, out IntPtr store); // unused, keeps the slot
+        void GetId([MarshalAs(UnmanagedType.LPWStr)] out string id); // AudioLoopback.cs: device-switch check
     }
 
     [ComImport, Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

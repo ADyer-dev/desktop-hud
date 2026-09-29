@@ -121,6 +121,13 @@ export const DEFAULTS = {
     threads: 4,
     gpu: true,        // false = cpu only (small.en is still usable, a few seconds per note)
   },
+  audio: {
+    // audio-reactive feed (issue #3): true = the helper captures what the default OUTPUT device
+    // plays (wasapi loopback, never the microphone), turns it into 16 band levels plus bass, mid,
+    // treble, level and beat, and streams ~30 frames/s to the wallpaper (HUD.audio). no audio is
+    // stored anywhere; only the numbers leave the helper. off by default.
+    loopback: false,
+  },
 };
 
 function merge(base, over) {

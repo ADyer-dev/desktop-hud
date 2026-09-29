@@ -8,3 +8,7 @@ test('the filer model unloads within 30 s idle: wake is about 1.6 s, idle vram i
   const s = DEFAULTS.llm.sleepSeconds;
   assert.ok(s > 0 && s <= 30, `sleepSeconds=${s}`);
 });
+
+test('the loopback audio feed is off by default: output capture starts only when config.json opts in', () => {
+  assert.equal(DEFAULTS.audio.loopback, false);
+});
