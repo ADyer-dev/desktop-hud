@@ -137,6 +137,18 @@ static class MediaSessionPickerTests
                 p.Update(L(S("b", "Playing")));
                 Eq("a", p.Update(L(S("a", "Playing"), S("b", "Playing"))));
             }),
+            T("SplitId: no id means null", () => {
+                string id;
+                Eq("next", MediaSessionPicker.SplitId("next", out id)); Eq(null, id);
+            }),
+            T("SplitId: the rest of the line is the id, spaces included", () => {
+                string id;
+                Eq("12.5", MediaSessionPicker.SplitId(" 12.5  My Player#2 ", out id)); Eq("My Player#2", id);
+            }),
+            T("SplitId: a blank id means null", () => {
+                string id;
+                Eq("prev", MediaSessionPicker.SplitId("prev   ", out id)); Eq(null, id);
+            }),
             T("a status other than Playing never counts as playing", () => {
                 var p = new MediaSessionPicker();
                 p.Update(L(S("a", "Playing"), S("b", "Paused")));

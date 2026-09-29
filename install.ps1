@@ -110,7 +110,7 @@ if (-not $NoLlm) {
 # nothing is newer - a stale record alone must never look like a change.
 function Get-CompanionFiles {
   $files = @(Get-ChildItem (Join-Path $Companion 'src') -Filter *.js -File | Sort-Object Name | ForEach-Object { $_.FullName })
-  $files += (Join-Path $Companion 'package-lock.json'), (Join-Path $Companion 'helper\HudHelper.cs'), (Join-Path $Companion 'config.json')
+  $files += (Join-Path $Companion 'package-lock.json'), (Join-Path $Companion 'helper\HudHelper.cs'), (Join-Path $Companion 'helper\MediaSessionPicker.cs'), (Join-Path $Companion 'config.json')
   $files | Where-Object { Test-Path $_ }
 }
 function Get-CompanionStamp {
@@ -170,16 +170,18 @@ if ($running -and $Restart) {
 }
 
 # ---------------------------------------------------------------- 4. native helper (keyboard relay, clipboard, media keys)
-$src = Join-Path $Companion 'helper\HudHelper.cs'
+# MediaSessionPicker.cs is the helper's pure session-picking half (unit tests: helper\tests\run-tests.ps1)
+$srcs = @((Join-Path $Companion 'helper\HudHelper.cs'), (Join-Path $Companion 'helper\MediaSessionPicker.cs'))
 $exe = Join-Path $Companion 'helper\HudHelper.exe'
-if ($KeepCompanion -and (Test-Path $exe) -and (Get-Item $src).LastWriteTime -gt (Get-Item $exe).LastWriteTime) {
-  Write-Warning 'HudHelper.cs changed but the running companion holds HudHelper.exe; it compiles on the next -Restart.'
-} elseif (-not (Test-Path $exe) -or (Get-Item $src).LastWriteTime -gt (Get-Item $exe).LastWriteTime) {
+$srcTime = ($srcs | ForEach-Object { (Get-Item $_).LastWriteTime } | Measure-Object -Maximum).Maximum
+if ($KeepCompanion -and (Test-Path $exe) -and $srcTime -gt (Get-Item $exe).LastWriteTime) {
+  Write-Warning 'The helper sources changed but the running companion holds HudHelper.exe; it compiles on the next -Restart.'
+} elseif (-not (Test-Path $exe) -or $srcTime -gt (Get-Item $exe).LastWriteTime) {
   Step 'Compiling HudHelper.exe'
   $fw  = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
   $wmd = Join-Path $env:WINDIR 'System32\WinMetadata'
   & (Join-Path $fw 'csc.exe') -nologo -target:winexe -optimize "-out:$exe" -r:System.Windows.Forms.dll `
-    "-r:$fw\System.Runtime.dll" "-r:$fw\System.Runtime.InteropServices.WindowsRuntime.dll" "-r:$wmd\Windows.Foundation.winmd" "-r:$wmd\Windows.Media.winmd" "-r:$wmd\Windows.Storage.winmd" $src
+    "-r:$fw\System.Runtime.dll" "-r:$fw\System.Runtime.InteropServices.WindowsRuntime.dll" "-r:$wmd\Windows.Foundation.winmd" "-r:$wmd\Windows.Media.winmd" "-r:$wmd\Windows.Storage.winmd" $srcs
   if ($LASTEXITCODE) { throw 'helper compile failed' }
 }
 # LowPri.exe: marks llama-server as background work (ecoqos, low memory priority, idle gpu

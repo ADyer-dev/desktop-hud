@@ -16,17 +16,24 @@
 // written to a temp wav whose path goes out on stdout; the companion transcribes it.
 //
 // Protocol: newline-delimited commands on stdin, JSON lines on stdout.
-//   stdin : capture 1|0 | media playpause|next|prev | seek <seconds> | clipset <base64 utf8> | clipget
+//   stdin : capture 1|0 | media playpause|next|prev [id] | seek <seconds> [id] | follow [id] | sessions
+//           clipset <base64 utf8> | clipget
 //           ptt <vk> <mods ctrl=1 alt=2 shift=4> <anywhere 0|1> <maxSeconds> | ptt off
 //   stdout: {"t":"key",...} | {"t":"fg","desktop":true} | {"t":"clip","text":"..."} | {"t":"ready"}
-//           {"t":"media",...} | {"t":"art","data":"data:image/...;base64,..."}
+//           {"t":"media","active":true,"id":"...",...,"followed":"<id or empty>","sources":[{"id","app","title","artist","status"}]}
+//           {"t":"sessions","handlers":n,"sources":[...+ position, duration, lastUpdated]} (debug dump)
+//           {"t":"art","data":"data:image/...;base64,..."}
+//   media ids: the session's app id, plus "#n" for the nth session of the same app (MediaSessionPicker.cs).
+//   a command without an id acts on the followed session; "follow" with no id returns to the automatic pick.
 //           {"t":"voice","phase":"start"} | {"t":"voice","phase":"stop","path":"<wav or empty>","ms":n}
 //           {"t":"voice","phase":"error","message":"..."}
 //
-// Build: see install.ps1 (references System32\WinMetadata for the media APIs).
+// Build: see install.ps1 (references System32\WinMetadata for the media APIs; compiled together
+// with MediaSessionPicker.cs).
 
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -131,8 +138,10 @@ static class HudHelper
                 switch (cmd) {
                     case "capture": capture = arg == "1"; break;
                     case "ptt": SetPushToTalk(arg); break;
-                    case "media": Media(arg); break;
-                    case "seek": Seek(double.Parse(arg, CultureInfo.InvariantCulture)); break;
+                    case "media": { string id; string action = MediaSessionPicker.SplitId(arg, out id); Media(action, id); break; }
+                    case "seek": { string id; string sec = MediaSessionPicker.SplitId(arg, out id); Seek(double.Parse(sec, CultureInfo.InvariantCulture), id); break; }
+                    case "follow": Follow(arg); break;
+                    case "sessions": DumpSessions(); break;
                     case "clipset": {
                         string text = Encoding.UTF8.GetString(Convert.FromBase64String(arg));
                         ui.BeginInvoke((MethodInvoker)delegate { try { Clipboard.SetText(text); } catch { } });
@@ -155,37 +164,98 @@ static class HudHelper
 
     // ------------------------------------------------------------ now playing
     // Windows media sessions (the volume-flyout player): works for Spotify,
-    // browsers, etc. without Wallpaper Engine's media integration.
+    // browsers, etc. without Wallpaper Engine's media integration. every session goes out as a
+    // source; which one the HUD follows is MediaSessionPicker's call (newest playing wins, a
+    // "follow" pick overrides until that session closes).
     static GlobalSystemMediaTransportControlsSessionManager smtc;
     static readonly object smtcLock = new object();
     static string lastKey = "", lastArtKey = null;
     static DateTime lastEmit = DateTime.MinValue;
+    static readonly MediaSessionPicker picker = new MediaSessionPicker();
     // Windows hands long-lived processes stale media properties unless they listen for the
     // change events, so: subscribe to them (they wake the poll loop immediately) and also
     // rebuild the session manager periodically as a safety net.
     static readonly AutoResetEvent mediaChanged = new AutoResetEvent(false);
-    static readonly System.Collections.Generic.HashSet<string> subscribed = new System.Collections.Generic.HashSet<string>();
     static DateTime smtcCreated = DateTime.MinValue;
     const int SMTC_REFRESH_SECONDS = 15;
+
+    // subscriptions: one static handler per event, added to the exact objects kept below so
+    // each one can be removed again. the sessions are re-hooked from scratch whenever the set
+    // may have changed (manager rebuilt, SessionsChanged), so hooked sessions = live sessions
+    // and handlers never pile up. WinRT events need System.Runtime.InteropServices.WindowsRuntime.dll
+    // referenced (see install.ps1).
+    static GlobalSystemMediaTransportControlsSessionManager hookedManager;
+    static readonly List<GlobalSystemMediaTransportControlsSession> hookedSessions = new List<GlobalSystemMediaTransportControlsSession>();
+    static volatile bool rehook = true;
+    static volatile bool timelineChanged = false;
+    static readonly TypedEventHandler<GlobalSystemMediaTransportControlsSessionManager, CurrentSessionChangedEventArgs> onCurrentChanged =
+        (m, e) => mediaChanged.Set();
+    static readonly TypedEventHandler<GlobalSystemMediaTransportControlsSessionManager, SessionsChangedEventArgs> onSessionsChanged =
+        (m, e) => { rehook = true; mediaChanged.Set(); };
+    static readonly TypedEventHandler<GlobalSystemMediaTransportControlsSession, MediaPropertiesChangedEventArgs> onPropsChanged =
+        (s, e) => mediaChanged.Set();
+    static readonly TypedEventHandler<GlobalSystemMediaTransportControlsSession, PlaybackInfoChangedEventArgs> onPlaybackChanged =
+        (s, e) => mediaChanged.Set();
+    // a seek or a position report goes out with the next poll, without waking the loop: some
+    // players report their timeline every second
+    static readonly TypedEventHandler<GlobalSystemMediaTransportControlsSession, TimelinePropertiesChangedEventArgs> onTimelineChanged =
+        (s, e) => { timelineChanged = true; };
+
+    // one session as seen by the latest Refresh
+    sealed class LiveSession
+    {
+        public GlobalSystemMediaTransportControlsSession Session;
+        public GlobalSystemMediaTransportControlsSessionMediaProperties Props; // null when the player gave none
+        public MediaSessionSnapshot Snap;
+    }
 
     static void EnsureManager()
     {
         if (smtc != null && (DateTime.Now - smtcCreated).TotalSeconds < SMTC_REFRESH_SECONDS) return;
         var fresh = Wait(GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
         if (fresh == null) return;
+        Unhook();
         smtc = fresh;
         smtcCreated = DateTime.Now;
-        subscribed.Clear();
-        // WinRT events need System.Runtime.InteropServices.WindowsRuntime.dll referenced (see install.ps1).
-        smtc.CurrentSessionChanged += (m, e) => mediaChanged.Set();
-        smtc.SessionsChanged += (m, e) => mediaChanged.Set();
+        smtc.CurrentSessionChanged += onCurrentChanged;
+        smtc.SessionsChanged += onSessionsChanged;
+        hookedManager = smtc;
+        rehook = true;
     }
 
-    static void Subscribe(GlobalSystemMediaTransportControlsSession s)
+    // removes every handler this helper added: the old manager's and every session's
+    static void Unhook()
     {
-        if (!subscribed.Add(s.SourceAppUserModelId)) return;
-        s.MediaPropertiesChanged += (x, e) => mediaChanged.Set();
-        s.PlaybackInfoChanged += (x, e) => mediaChanged.Set();
+        if (hookedManager != null) {
+            try { hookedManager.CurrentSessionChanged -= onCurrentChanged; } catch { }
+            try { hookedManager.SessionsChanged -= onSessionsChanged; } catch { }
+            hookedManager = null;
+        }
+        UnhookSessions();
+    }
+
+    static void UnhookSessions()
+    {
+        foreach (var s in hookedSessions) {
+            // a closed session can refuse the removal; its handlers die with it
+            try { s.MediaPropertiesChanged -= onPropsChanged; } catch { }
+            try { s.PlaybackInfoChanged -= onPlaybackChanged; } catch { }
+            try { s.TimelinePropertiesChanged -= onTimelineChanged; } catch { }
+        }
+        hookedSessions.Clear();
+    }
+
+    static void HookSessions(List<GlobalSystemMediaTransportControlsSession> sessions)
+    {
+        UnhookSessions();
+        foreach (var s in sessions) {
+            try {
+                s.MediaPropertiesChanged += onPropsChanged;
+                s.PlaybackInfoChanged += onPlaybackChanged;
+                s.TimelinePropertiesChanged += onTimelineChanged;
+                hookedSessions.Add(s);
+            } catch { } // closed between the enumeration and here; SessionsChanged re-hooks
+        }
     }
 
     // Polls instead of AsTask(): AsTask needs the SDK-only unified Windows.winmd.
@@ -195,27 +265,49 @@ static class HudHelper
         return op.Status == AsyncStatus.Completed ? op.GetResults() : default(T);
     }
 
-    static bool IsPlaying(GlobalSystemMediaTransportControlsSession s)
+    // snapshots every session, keeps the subscriptions in step and runs the picker. active = the
+    // session the HUD follows, null only when there are no sessions. call under smtcLock
+    static List<LiveSession> Refresh(out LiveSession active)
     {
-        var pb = s.GetPlaybackInfo();
-        return pb != null && pb.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+        active = null;
+        var live = new List<LiveSession>();
+        EnsureManager();
+        if (smtc == null) return live;
+        bool hook = rehook;
+        rehook = false; // cleared before the enumeration, so a SessionsChanged during it re-hooks next time
+        var sessions = new List<GlobalSystemMediaTransportControlsSession>(smtc.GetSessions());
+        if (hook) HookSessions(sessions);
+        var apps = new List<string>();
+        foreach (var s in sessions) apps.Add(s.SourceAppUserModelId);
+        var ids = MediaSessionPicker.AssignIds(apps);
+        int currentAt = CurrentIndex(sessions, smtc.GetCurrentSession());
+        var snaps = new List<MediaSessionSnapshot>();
+        for (int i = 0; i < sessions.Count; i++) {
+            var s = sessions[i];
+            var p = Wait(s.TryGetMediaPropertiesAsync());
+            var pb = s.GetPlaybackInfo();
+            var snap = new MediaSessionSnapshot {
+                Id = ids[i], App = apps[i] ?? "",
+                Title = p != null ? p.Title ?? "" : "", Artist = p != null ? p.Artist ?? "" : "",
+                Status = pb != null ? pb.PlaybackStatus.ToString() : "Unknown",
+                IsCurrent = i == currentAt
+            };
+            snaps.Add(snap);
+            live.Add(new LiveSession { Session = s, Props = p, Snap = snap });
+        }
+        string pick = picker.Update(snaps);
+        foreach (var l in live) if (l.Snap.Id == pick) active = l;
+        return live;
     }
 
-    // Prefer whatever is playing (current session first), then Spotify, then the current session.
-    static GlobalSystemMediaTransportControlsSession PickSession()
+    // the Windows current session's index: the same object if the projection hands it back,
+    // else the first session of the same app; -1 when there is none
+    static int CurrentIndex(List<GlobalSystemMediaTransportControlsSession> sessions, GlobalSystemMediaTransportControlsSession current)
     {
-        EnsureManager();
-        if (smtc == null) return null;
-        var sessions = smtc.GetSessions();
-        foreach (var s in sessions) Subscribe(s);
-        var current = smtc.GetCurrentSession();
-        if (current != null && IsPlaying(current)) return current;
-        GlobalSystemMediaTransportControlsSession spotify = null;
-        foreach (var s in sessions) {
-            if (IsPlaying(s)) return s;
-            if (spotify == null && s.SourceAppUserModelId.IndexOf("spotify", StringComparison.OrdinalIgnoreCase) >= 0) spotify = s;
-        }
-        return spotify ?? current;
+        if (current == null) return -1;
+        for (int i = 0; i < sessions.Count; i++) if (ReferenceEquals(sessions[i], current)) return i;
+        for (int i = 0; i < sessions.Count; i++) if (sessions[i].SourceAppUserModelId == current.SourceAppUserModelId) return i;
+        return -1;
     }
 
     static void MediaLoop()
@@ -233,33 +325,68 @@ static class HudHelper
 
     static string Num(double d) { return d.ToString("0.###", CultureInfo.InvariantCulture); }
 
+    // position and duration in seconds. extrapolate: players only update the timeline
+    // occasionally, so while playing add the time since its timestamp
+    static void Timeline(GlobalSystemMediaTransportControlsSession s, string status, bool extrapolate,
+                         out double pos, out double dur, out DateTimeOffset updated)
+    {
+        var tl = s.GetTimelineProperties();
+        dur = (tl.EndTime - tl.StartTime).TotalSeconds;
+        pos = (tl.Position - tl.StartTime).TotalSeconds;
+        updated = tl.LastUpdatedTime;
+        if (extrapolate && status == "Playing" && updated.Year > 2000) pos += (DateTimeOffset.Now - updated).TotalSeconds;
+        if (dur > 0) pos = Math.Max(0, Math.Min(pos, dur));
+    }
+
+    // [{"id","app","title","artist","status"}, ...]; timeline adds the raw position, duration and
+    // lastUpdated per source (the "sessions" dump)
+    static string SourcesJson(List<LiveSession> live, bool timeline)
+    {
+        var sb = new StringBuilder("[");
+        foreach (var l in live) {
+            if (sb.Length > 1) sb.Append(',');
+            var s = l.Snap;
+            sb.Append("{\"id\":").Append(Json(s.Id)).Append(",\"app\":").Append(Json(s.App))
+              .Append(",\"title\":").Append(Json(s.Title)).Append(",\"artist\":").Append(Json(s.Artist))
+              .Append(",\"status\":").Append(Json(s.Status));
+            if (timeline) {
+                double pos, dur; DateTimeOffset updated;
+                Timeline(l.Session, s.Status, false, out pos, out dur, out updated);
+                sb.Append(",\"position\":").Append(Num(pos)).Append(",\"duration\":").Append(Num(dur))
+                  .Append(",\"lastUpdated\":").Append(Json(updated.ToString("o", CultureInfo.InvariantCulture)));
+            }
+            sb.Append('}');
+        }
+        return sb.Append(']').ToString();
+    }
+
     static void PollMedia()
     {
-        var s = PickSession();
-        if (s == null) {
-            if (lastKey != "none") { lastKey = "none"; lastArtKey = null; Emit("{\"t\":\"media\",\"active\":false}"); }
+        LiveSession a;
+        var live = Refresh(out a);
+        if (a == null) {
+            if (lastKey != "none") { lastKey = "none"; lastArtKey = null; Emit("{\"t\":\"media\",\"active\":false,\"followed\":\"\",\"sources\":[]}"); }
             return;
         }
-        var p = Wait(s.TryGetMediaPropertiesAsync());
-        var pb = s.GetPlaybackInfo();
-        var tl = s.GetTimelineProperties();
-        string title = p != null ? p.Title ?? "" : "", artist = p != null ? p.Artist ?? "" : "", album = p != null ? p.AlbumTitle ?? "" : "";
-        string status = pb != null ? pb.PlaybackStatus.ToString() : "Unknown";
-        double dur = (tl.EndTime - tl.StartTime).TotalSeconds;
-        double pos = (tl.Position - tl.StartTime).TotalSeconds;
-        // Players only update the timeline occasionally; extrapolate from its timestamp.
-        if (status == "Playing" && tl.LastUpdatedTime.Year > 2000) pos += (DateTimeOffset.Now - tl.LastUpdatedTime).TotalSeconds;
-        if (dur > 0) pos = Math.Max(0, Math.Min(pos, dur));
+        var p = a.Props;
+        var snap = a.Snap;
+        string album = p != null ? p.AlbumTitle ?? "" : "";
+        double pos, dur; DateTimeOffset updated;
+        Timeline(a.Session, snap.Status, true, out pos, out dur, out updated);
+        string sources = SourcesJson(live, false);
+        string followed = picker.FollowedId ?? "";
 
-        string key = s.SourceAppUserModelId + "|" + title + "|" + artist + "|" + status + "|" + Math.Round(dur);
-        if (key != lastKey || (DateTime.Now - lastEmit).TotalSeconds >= 3) {
+        string key = snap.Id + "|" + snap.Title + "|" + snap.Artist + "|" + snap.Status + "|" + Math.Round(dur) + "|" + followed + "|" + sources;
+        if (key != lastKey || timelineChanged || (DateTime.Now - lastEmit).TotalSeconds >= 3) {
             lastKey = key;
             lastEmit = DateTime.Now;
-            Emit("{\"t\":\"media\",\"active\":true,\"app\":" + Json(s.SourceAppUserModelId) +
-                 ",\"title\":" + Json(title) + ",\"artist\":" + Json(artist) + ",\"album\":" + Json(album) +
-                 ",\"status\":" + Json(status) + ",\"position\":" + Num(pos) + ",\"duration\":" + Num(dur) + "}");
+            timelineChanged = false;
+            Emit("{\"t\":\"media\",\"active\":true,\"id\":" + Json(snap.Id) + ",\"app\":" + Json(snap.App) +
+                 ",\"title\":" + Json(snap.Title) + ",\"artist\":" + Json(snap.Artist) + ",\"album\":" + Json(album) +
+                 ",\"status\":" + Json(snap.Status) + ",\"position\":" + Num(pos) + ",\"duration\":" + Num(dur) +
+                 ",\"followed\":" + Json(followed) + ",\"sources\":" + sources + "}");
         }
-        string artKey = title + "|" + artist + "|" + album;
+        string artKey = snap.Id + "|" + snap.Title + "|" + snap.Artist + "|" + album;
         if (artKey != lastArtKey && p != null) { lastArtKey = artKey; EmitArt(p.Thumbnail); }
     }
 
@@ -283,11 +410,32 @@ static class HudHelper
         Emit("{\"t\":\"art\",\"data\":" + Json(data) + "}");
     }
 
-    static void Media(string action)
+    // the session a command acts on: the one with this id, or the followed one when id is null.
+    // null when there is no such session. call under smtcLock
+    static GlobalSystemMediaTransportControlsSession Target(string id)
     {
+        LiveSession a;
+        var live = Refresh(out a);
+        if (id == null) return a == null ? null : a.Session;
+        foreach (var l in live) if (l.Snap.Id == id) return l.Session;
+        return null;
+    }
+
+    static string NoSession(string id)
+    {
+        return "no media session with id \"" + id + "\": it closed or the list changed; use an id from the latest sources list";
+    }
+
+    // without an id: the followed session, falling back to a global media key (as before ids).
+    // with an id: only that session; a missing session or a refused command is an error, never a
+    // media key, since the key would reach whichever app Windows picks
+    static void Media(string action, string id)
+    {
+        if (action != "playpause" && action != "next" && action != "prev")
+            throw new ArgumentException("media: unknown action \"" + action + "\" (use playpause, next or prev)");
         lock (smtcLock) {
             GlobalSystemMediaTransportControlsSession s = null;
-            try { s = PickSession(); } catch { smtc = null; }
+            try { s = Target(id); } catch { smtc = null; }
             bool ok = false;
             if (s != null) {
                 try {
@@ -298,19 +446,54 @@ static class HudHelper
                     }
                 } catch { ok = false; }
             }
-            if (!ok) MediaKey(action);
             lastKey = ""; // push fresh state on the next poll
+            if (id == null) { if (!ok) MediaKey(action); return; }
+            if (s == null) throw new ArgumentException(NoSession(id));
+            if (!ok) throw new InvalidOperationException("media " + action + ": " + id + " refused the command (the app may not support it)");
         }
     }
 
-    static void Seek(double seconds)
+    static void Seek(double seconds, string id)
     {
         lock (smtcLock) {
-            try {
-                var s = PickSession();
-                if (s != null) Wait(s.TryChangePlaybackPositionAsync((long)(seconds * 10000000)));
-            } catch { }
+            GlobalSystemMediaTransportControlsSession s = null;
+            try { s = Target(id); } catch { smtc = null; }
+            bool ok = false;
+            if (s != null) { try { ok = Wait(s.TryChangePlaybackPositionAsync((long)(seconds * 10000000))); } catch { } }
             lastKey = "";
+            if (id == null) return; // no id: best effort, as before ids
+            if (s == null) throw new ArgumentException(NoSession(id));
+            if (!ok) throw new InvalidOperationException("seek: " + id + " refused the new position (the app may not support seeking)");
+        }
+    }
+
+    // "follow <id>" pins the HUD to that session until it closes; "follow" alone returns to the
+    // automatic pick. the new state goes out right away
+    static void Follow(string id)
+    {
+        id = (id ?? "").Trim();
+        lock (smtcLock) {
+            if (id.Length > 0) {
+                LiveSession a;
+                bool known = false;
+                foreach (var l in Refresh(out a)) if (l.Snap.Id == id) known = true;
+                if (!known) throw new ArgumentException(NoSession(id));
+            }
+            picker.Follow(id);
+            lastKey = "";
+        }
+        mediaChanged.Set();
+    }
+
+    // debug dump for checking what Windows exposes: every session with its raw timeline, plus
+    // how many sessions carry this helper's handlers (should equal the session count)
+    static void DumpSessions()
+    {
+        lock (smtcLock) {
+            LiveSession a;
+            var live = Refresh(out a);
+            Emit("{\"t\":\"sessions\",\"hookedSessions\":" + hookedSessions.Count + ",\"active\":" + Json(a == null ? "" : a.Snap.Id) +
+                 ",\"followed\":" + Json(picker.FollowedId ?? "") + ",\"sources\":" + SourcesJson(live, true) + "}");
         }
     }
 

@@ -9,7 +9,8 @@ of the *Dark Girl* scene.
 ```
 wallpaper/   the WE web wallpaper (HTML/CSS/JS, xterm.js)
 companion/   local Node service: PTYs, notifications, calendar, storage
-  helper/    HudHelper.cs – native keyboard relay, clipboard, media keys
+  helper/    HudHelper.cs – native keyboard relay, clipboard, media sessions
+             MediaSessionPicker.cs – which media session the HUD follows (pure, unit tested)
 install.ps1  one-shot setup (idempotent – re-run after any change)
 ```
 
@@ -23,7 +24,7 @@ fills those gaps:
 |---|---|
 | Terminal | `node-pty` running `C:\Program Files\Git\bin\bash.exe --login -i`. Sessions live in the companion, so they survive wallpaper reloads/switches. |
 | Typing | When you click a terminal/todo/note, the wallpaper asks for *capture*. `HudHelper.exe` then swallows keys **only while the desktop is the foreground window** and relays them. Click any app (or anywhere else on the wallpaper) and your keyboard is normal again. Win-key combos, Alt+Tab, media/volume keys always pass through. |
-| Now playing | `HudHelper.exe` reads Windows media sessions directly (the volume-flyout player: Spotify, browsers…) – title, artist, album art, position – and controls that session (play/pause, skip, click-to-seek). Prefers whatever is playing, then Spotify. WE's media integration is only a fallback. |
+| Now playing | `HudHelper.exe` reads Windows media sessions directly (the volume-flyout player: Spotify, browsers…) – title, artist, album art, position – and controls that session (play/pause, skip, click-to-seek). It follows the source that started playing last; with nothing playing it stays on the last one, then the current session, then Spotify. Every session goes out as a source with an id, and the helper's `media`, `seek` and `follow` commands take that id (`helper/MediaSessionPicker.cs`, tests: `helper/tests/run-tests.ps1`). WE's media integration is only a fallback. |
 | Notifications | Read from Windows' own toast database (`%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`). Read-only. |
 | Calendar | Any ICS feed(s). |
 | Todos / notes | `companion/data/store.json` |

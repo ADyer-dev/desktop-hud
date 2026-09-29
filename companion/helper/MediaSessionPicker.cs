@@ -65,6 +65,21 @@ sealed class MediaSessionPicker
         return ids;
     }
 
+    /// <summary>Splits a command argument into its first word and an optional session id (the rest of the line).</summary>
+    /// <param name="arg">The argument after the command name, e.g. "next chrome#2" or "12.5".</param>
+    /// <param name="id">The session id, or null when none is given.</param>
+    /// <returns>The first word, e.g. "next" or "12.5".</returns>
+    /// <example>SplitId("next chrome#2", out id) returns "next" and sets id to "chrome#2".</example>
+    public static string SplitId(string arg, out string id)
+    {
+        arg = (arg ?? "").Trim();
+        int sp = arg.IndexOf(' ');
+        if (sp < 0) { id = null; return arg; }
+        id = arg.Substring(sp + 1).Trim();
+        if (id.Length == 0) id = null;
+        return arg.Substring(0, sp);
+    }
+
     /// <summary>The id set by <see cref="Follow"/>, or null while the automatic rule applies.</summary>
     public string FollowedId { get { return followed; } }
 
