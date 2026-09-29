@@ -218,8 +218,9 @@ wss.on('connection', (ws) => {
       case 'term.popin': dock(m.id); break;
       case 'term.rect': widgetRect = m.rect && m.rect.w > 0 ? m.rect : null; break;
       case 'capture': ws.hud.capture = !!m.on; updateCapture(); break;
-      case 'media': helper.media(m.action); break;
-      case 'media.seek': helper.seek(m.position); break;
+      case 'media': helper.media(m.action, m.id); break;
+      case 'media.seek': helper.seek(m.position, m.id); break;
+      case 'media.follow': helper.follow(m.id); break;
       case 'clipboard.set': helper.setClipboard(m.text); break;
       case 'clipboard.get': send(ws, { t: 'clipboard', reqId: m.reqId, text: await helper.getClipboard() }); break;
       case 'store.set':

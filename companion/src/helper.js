@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import fs from 'node:fs';
 import { ROOT } from './config.js';
+import { mediaLine, seekLine, followLine } from './media-commands.js';
 
 const EXE = path.join(ROOT, 'helper', 'HudHelper.exe');
 
@@ -91,14 +92,20 @@ export class Helper extends EventEmitter {
     this.#send(this.ptt || 'ptt off');
   }
 
-  media(action) {
-    if (['playpause', 'next', 'prev'].includes(action)) this.#send(`media ${action}`);
+  // id (optional) = a media session id from nowPlaying.sources; without it the helper acts on
+  // the followed session
+  media(action, id) {
+    const line = mediaLine(action, id);
+    if (line) this.#send(line);
   }
 
-  seek(seconds) {
-    const s = Number(seconds);
-    if (Number.isFinite(s) && s >= 0) this.#send(`seek ${s.toFixed(3)}`);
+  seek(seconds, id) {
+    const line = seekLine(seconds, id);
+    if (line) this.#send(line);
   }
+
+  // pin the HUD to a source by id; no id returns to the automatic newest-playing pick
+  follow(id) { this.#send(followLine(id)); }
 
   setClipboard(text) { this.#send(`clipset ${Buffer.from(String(text), 'utf8').toString('base64')}`); }
 

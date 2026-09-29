@@ -7,6 +7,8 @@
 HUD.media = (function () {
   const { $ } = HUD;
   const state = { title: '', artist: '', app: '', playing: false, position: 0, duration: 0, at: 0 };
+  let sourceId = '';            // session the companion is following; sent with commands so they hit what is shown
+  let sources = [];             // every media session: [{id, app, title, artist, status}]
   let companionActive = false; // companion has a session → ignore WE's feed
   let style = 'overlay';        // 'overlay' (frameless, under the chin) | 'panel'
   const fmt = (s) => { s = Math.max(0, Math.floor(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -53,6 +55,8 @@ HUD.media = (function () {
 
   function fromCompanion(np) {
     companionActive = !!(np && np.active && np.title);
+    sourceId = (np && np.active && np.id) || '';
+    sources = (np && Array.isArray(np.sources)) ? np.sources : [];
     if (!np || !np.active) {
       Object.assign(state, { title: '', artist: '', app: '', playing: false, position: 0, duration: 0 });
       setArt('');
@@ -120,14 +124,14 @@ HUD.media = (function () {
     $('#w-media').addEventListener('click', (e) => {
       const action = e.target.closest('[data-media]')?.dataset.media;
       if (!action) return;
-      HUD.send({ t: 'media', action });
+      HUD.send(sourceId ? { t: 'media', action, id: sourceId } : { t: 'media', action });
       if (action === 'playpause') { state.playing = !state.playing; state.at = performance.now(); renderMeta(); } // optimistic
     });
     $('#media-progress').addEventListener('mousedown', (e) => {
       if (!state.duration) return;
       const r = e.currentTarget.getBoundingClientRect();
       const pos = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * state.duration;
-      HUD.send({ t: 'media.seek', position: pos });
+      HUD.send(sourceId ? { t: 'media.seek', position: pos, id: sourceId } : { t: 'media.seek', position: pos });
       state.position = pos; state.at = performance.now();
       renderProgress();
     });
@@ -164,5 +168,10 @@ HUD.media = (function () {
     requestAnimationFrame(drawViz);
   }
   // for the settings panel: a track is playing while the audio feed stays flat means we records the wrong device
-  return { start, isPlaying: () => state.playing, app: () => state.app };
+  return {
+    start, isPlaying: () => state.playing, app: () => state.app,
+    sources: () => sources.slice(), sourceId: () => sourceId,
+    // pin the HUD to a source by id; no id returns to the automatic newest-playing pick
+    follow: (id) => HUD.send(id ? { t: 'media.follow', id } : { t: 'media.follow' }),
+  };
 })();
