@@ -351,6 +351,8 @@ helper.on('foreground', (desktop) => broadcast({ t: 'foreground', desktop }));
 // label last: nothing in the payload may override the message type the wallpaper dispatches on
 helper.on('media', (np) => broadcast({ ...np, t: 'nowplaying' }));
 helper.on('art', (data) => broadcast({ t: 'art', data }));
+// loopback audio frames (config audio.loopback): {t:'audio', active, b[16], bass, mid, treble, lvl, beat}
+helper.on('audio', (a) => broadcast({ ...a, t: 'audio' }));
 helper.on('move', (w) => {
   if (!isShellWindow(w)) return;
   if (w.phase === 'start') broadcast({ t: 'term.dragging', on: true });
@@ -377,6 +379,7 @@ server.listen(cfg.port, '127.0.0.1', () => {
   fs.writeFileSync(path.join(DATA_DIR, 'companion.pid'), String(process.pid));
   voice.init();
   helper.setPushToTalk(voice.helperCommand); // before start: the chord goes out with the first spawn
+  helper.setAudio(cfg.audio.loopback === true); // off unless config.json opts in
   helper.start();
   notifs.start();
   calendar.start();

@@ -19,6 +19,7 @@ export class Helper extends EventEmitter {
     this.art = '';
     this.stopped = false;
     this.ptt = null; // push-to-talk chord line, re-sent when the helper restarts
+    this.audio = false; // loopback audio feed (config audio.loopback), re-sent when the helper restarts
   }
 
   start() {
@@ -48,6 +49,7 @@ export class Helper extends EventEmitter {
     proc.stdin.on('error', () => {});
     if (this.capture) this.#send('capture 1');
     if (this.ptt) this.#send(this.ptt);
+    if (this.audio) this.#send('audio on');
   }
 
   #handle(line) {
@@ -70,6 +72,8 @@ export class Helper extends EventEmitter {
       this.emit('art', msg.data);
     } else if (msg.t === 'voice') {
       this.emit('voice', msg);
+    } else if (msg.t === 'audio') {
+      this.emit('audio', msg); // ~30/s while sound plays, then one {active:false}
     } else if (msg.t === 'move') {
       this.emit('move', msg);
     } else if (msg.t === 'clip') this.pendingClip.shift()?.(msg.text);
@@ -89,6 +93,21 @@ export class Helper extends EventEmitter {
   setPushToTalk(line) {
     this.ptt = line || null;
     this.#send(this.ptt || 'ptt off');
+  }
+
+  /**
+   * Turns the helper's loopback audio feed on or off (default output device, never the microphone).
+   *
+   * @param {boolean} on - true starts capture and ~30 Hz band frames; false stops it
+   * @returns {void}
+   * @example
+   * helper.setAudio(cfg.audio.loopback);
+   */
+  setAudio(on) {
+    const next = !!on;
+    if (next === this.audio) return;
+    this.audio = next;
+    this.#send(`audio ${next ? 'on' : 'off'}`);
   }
 
   media(action) {
