@@ -421,6 +421,14 @@ Open `http://127.0.0.1:17865/?token=<token>` in a browser (the install output pr
 Keyboard works natively there. Edit files in `wallpaper/`, then re-run `install.ps1 -NoStartup`
 to sync into Wallpaper Engine. Logs: `companion/data/companion.log`.
 
+`npm test` in `companion/` runs the tests. The wallpaper ones load `wallpaper/` in headless
+Chrome (or Edge; `CHROME_PATH` picks one) against a fake companion socket, so they need no
+running companion and never touch the real one. `test/harness.mjs` is the entry point:
+`open({ state, handlers })` serves the page, sends `state` on hello, answers requests from
+`handlers`, and returns helpers to evaluate in the page, click, wheel, relay keys the way the
+native helper does, and screenshot. Wallpaper Engine's browser still differs (no native wheel
+scrolling in overflow boxes, no `<select>`), so check a change there before calling it done.
+
 ## Uninstall
 
 `stop-companion.ps1`, delete the *Desktop HUD companion* shortcut from
