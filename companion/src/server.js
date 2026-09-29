@@ -12,7 +12,7 @@ import { Notifications } from './notifications.js';
 import { Calendar } from './calendar.js';
 import { Store } from './store.js';
 import { GitHub } from './github.js';
-import { Llm, LlmError } from './llm.js';
+import { Llm, LlmError, draftRepo } from './llm.js';
 import { LocalRepos } from './repos.js';
 import { Enricher } from './enrich.js';
 import { Voice, VoiceError } from './voice.js';
@@ -271,14 +271,21 @@ wss.on('connection', (ws) => {
       case 'gh.open': github.open(m.url); break;
       // local model drafts an issue from a one-line note. the repo's labels come from github.js
       // (allowlist + real label list), never from the client; with no repo the note is routed
-      // among the repos that have a hint in config. the reply is a form fill, filing is gh.create
+      // among the repos that have a hint in config. a repo the widget only kept from the last
+      // filed issue (picked false) gives way to one the note names (draftRepo, issue #39).
+      // the reply is a form fill, filing is gh.create
       case 'llm.draft':
         try {
           let draft;
-          if (m.repo) {
-            draft = await llm.draft({ note: m.note, repo: m.repo, labels: await github.labels(m.repo, false), hint: (cfg.github.repoHints || {})[m.repo] });
+          // the note may only redirect to a repo with a hint: the same curated set routing uses,
+          // so a one-word repo name (obsidian, wsb) can't hijack a note that merely says the word
+          const hints = cfg.github.repoHints || {};
+          const hinted = m.repo && !m.picked ? (await github.repos(false)).map((r) => r.repo).filter((r) => typeof hints[r] === 'string' && hints[r]) : [];
+          const repo = m.repo && draftRepo(String(m.note || ''), m.repo, m.picked === true, hinted);
+          if (repo) {
+            if (repo !== m.repo) log(`llm: the note names ${repo}, drafted there instead of the kept ${m.repo}`);
+            draft = await llm.draft({ note: m.note, repo, labels: await github.labels(repo, false), hint: hints[repo] });
           } else {
-            const hints = cfg.github.repoHints || {};
             const allowed = (await github.repos(false)).filter((r) => typeof hints[r.repo] === 'string' && hints[r.repo]);
             if (!allowed.length) throw new LlmError('pick a repository first (github.repoHints in config.json enables routing)');
             const candidates = await Promise.all(allowed.map(async (r) => ({ repo: r.repo, hint: hints[r.repo], labels: await github.labels(r.repo, false) })));
