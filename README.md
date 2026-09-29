@@ -240,7 +240,9 @@ issue to `bug`, `feature`/`enhancement`, `mod-idea`, `documentation`, `testing`,
 or `research`, adds an area label only when the note names the area, and a
 `priority:high/low` label only in repos that define them. With no repo picked it routes the
 note to one of the repos listed in `github.repoHints`; a note that names one of them ("spire
-qol: …", "sts2-draw-the-spire …") goes there without asking the model. About 0.5 s per draft
+qol: …", "sts2-draw-the-spire …") goes there without asking the model. After filing, the
+repo stays selected for the next note, but only as a default: a note naming another of those
+repos drafts there instead. A repo you pick in the fields always holds. About 0.5 s per draft
 on the GPU, 2 s when the model has to wake up, 4 s on the CPU. Everything stays on this machine.
 
 **Editing.** The fields behind the card (repo, labels, title, description) open with
