@@ -240,7 +240,9 @@ issue to `bug`, `feature`/`enhancement`, `mod-idea`, `documentation`, `testing`,
 or `research`, adds an area label only when the note names the area, and a
 `priority:high/low` label only in repos that define them. With no repo picked it routes the
 note to one of the repos listed in `github.repoHints`; a note that names one of them ("spire
-qol: …", "sts2-draw-the-spire …") goes there without asking the model. About 0.5 s per draft
+qol: …", "sts2-draw-the-spire …") goes there without asking the model. After filing, the
+repo stays selected for the next note, but only as a default: a note naming another of those
+repos drafts there instead. A repo you pick in the fields always holds. About 0.5 s per draft
 on the GPU, 2 s when the model has to wake up, 4 s on the CPU. Everything stays on this machine.
 
 **Editing.** The fields behind the card (repo, labels, title, description) open with
@@ -420,6 +422,14 @@ the recording is a temp WAV deleted right after transcription.
 Open `http://127.0.0.1:17865/?token=<token>` in a browser (the install output prints it).
 Keyboard works natively there. Edit files in `wallpaper/`, then re-run `install.ps1 -NoStartup`
 to sync into Wallpaper Engine. Logs: `companion/data/companion.log`.
+
+`npm test` in `companion/` runs the tests. The wallpaper ones load `wallpaper/` in headless
+Chrome (or Edge; `CHROME_PATH` picks one) against a fake companion socket, so they need no
+running companion and never touch the real one. `test/harness.mjs` is the entry point:
+`open({ state, handlers })` serves the page, sends `state` on hello, answers requests from
+`handlers`, and returns helpers to evaluate in the page, click, wheel, relay keys the way the
+native helper does, and screenshot. Wallpaper Engine's browser still differs (no native wheel
+scrolling in overflow boxes, no `<select>`), so check a change there before calling it done.
 
 ## Uninstall
 
