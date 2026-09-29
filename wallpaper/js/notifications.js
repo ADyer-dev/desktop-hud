@@ -99,7 +99,8 @@ HUD.notifications = (function () {
       HUD.send({ t: 'store.set', key: 'notifClearedAt', value: clearedAt });
       render();
     });
-    // keyboard: ctrl+` reaches the widget, up/down pick a notification, enter opens it
+    // keyboard: ctrl+` reaches the widget, up/down pick a notification, pgup/pgdn page the
+    // list, enter opens it
     HUD.input.register({
       el: $('#w-notifications'),
       // ctrl+` landing on the collapsed bell means the user wants the list: open it
@@ -114,15 +115,32 @@ HUD.notifications = (function () {
       if (!expanded) return; // collapsed: nothing to pick
       if (!v.length) return;
       if (k.vk === 38 || k.vk === 40) select(v[Math.max(0, Math.min(v.length - 1, i + (k.vk === 38 ? -1 : 1)))].id);
+      else if (k.vk === 33 || k.vk === 34) pageBy(k.vk === 33 ? -1 : 1);
       else if (k.vk === 36) select(v[0].id);
       else if (k.vk === 35) select(v[v.length - 1].id);
       else if (k.vk === 13 && i >= 0) open(v[i], $('#notif-list').children[i]);
+    }
+    // pgup/pgdn: scroll the list a page and keep the selection at the same height on screen,
+    // the way a file list pages. at either end nothing scrolls, so the selection jumps to the
+    // first or last row instead
+    function pageBy(dir) {
+      const list = $('#notif-list');
+      const rows = [...list.children].filter((r) => r.dataset.id);
+      if (!rows.length) return;
+      const top = () => list.getBoundingClientRect().top;
+      const cur = rows.find((r) => r.dataset.id === selId);
+      const at = cur ? cur.getBoundingClientRect().top - top() : 0;
+      const before = list.scrollTop;
+      list.scrollTop += dir * list.clientHeight;
+      if (list.scrollTop === before) { select((dir < 0 ? rows[0] : rows[rows.length - 1]).dataset.id); return; }
+      const near = rows.reduce((a, r) => (Math.abs(r.getBoundingClientRect().top - top() - at) < Math.abs(a.getBoundingClientRect().top - top() - at) ? r : a));
+      select(near.dataset.id);
     }
     // native (browser) path for the same keys
     $('#w-notifications').tabIndex = -1;
     $('#w-notifications').addEventListener('mousedown', () => $('#w-notifications').focus({ preventScroll: true }));
     $('#w-notifications').addEventListener('keydown', (e) => {
-      if (![13, 27, 35, 36, 38, 40].includes(e.keyCode)) return;
+      if (![13, 27, 33, 34, 35, 36, 38, 40].includes(e.keyCode)) return;
       e.preventDefault();
       onKey({ vk: e.keyCode });
     });

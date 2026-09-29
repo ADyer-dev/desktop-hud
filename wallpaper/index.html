@@ -69,7 +69,8 @@
         <button class="bar-btn" id="notif-clear">Clear</button>
         <button class="bar-btn icon" id="notif-collapse" title="Collapse to icon">&#x2212;</button>
       </header>
-      <ul class="win-body notif-list" id="notif-list"></ul>
+      <!-- data-wheel: the wheel scrolls the list from anywhere over the panel, title bar included (windows.js) -->
+      <ul class="win-body notif-list" id="notif-list" data-wheel></ul>
     </section>
 
     <section class="win" data-win="todo" id="w-todo" data-minw="260" data-minh="180">
