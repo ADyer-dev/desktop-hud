@@ -36,6 +36,7 @@
   }
 
   onProps(applyProps);
+  HUD.desktopHost.start(); // desktop mode (HudHost): transparent page, desktop right-click menu
   HUD.scene.start();
   // still mode (companion/tools/set-lockscreen.mjs): only the background is wanted, and there is
   // no companion to talk to, so no widget starts and nothing connects
