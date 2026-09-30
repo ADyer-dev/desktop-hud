@@ -51,7 +51,7 @@ window.HUD = (function () {
   function connect() {
     if (!TOKEN) { setStatus('No companion token — run install.ps1'); return; }
     ws = new WebSocket(`ws://127.0.0.1:${PORT}`);
-    ws.onopen = () => ws.send(JSON.stringify({ t: 'hello', token: TOKEN }));
+    ws.onopen = () => ws.send(JSON.stringify({ t: 'hello', token: TOKEN, host }));
     ws.onmessage = (e) => {
       const msg = JSON.parse(e.data);
       if (msg.t === 'state' && !connected) { connected = true; setStatus(''); emit('connected'); }
@@ -162,6 +162,9 @@ window.HUD = (function () {
   };
 
   const inWallpaperEngine = () => typeof window.wallpaperRegisterMediaPropertiesListener === 'function';
+  // which program shows the page: "desktop" (HudHost, ?host=desktop), "we" or "browser"
+  // (host-detect.js). the hello message carries it, so the companion can warn about two HUDs
+  const host = hudHostKind(location.search, inWallpaperEngine());
 
-  return { $, $$, h, uid, on, send, request, ui, connect, onProps, props, settings, still, isConnected: () => connected, inWallpaperEngine };
+  return { $, $$, h, uid, on, send, request, ui, connect, onProps, props, settings, still, isConnected: () => connected, inWallpaperEngine, host };
 })();
