@@ -2,6 +2,8 @@
 
 Date: 2026-09-29. Windows 11 build 26200 (24H2+). Nothing installed or run. Deeper companion file with repo line refs and macOS notes: `2026-09-29-desktop-layer-options.md` (same folder). This file is the short decision version.
 
+Decision: the spec (docs/superpowers/specs/2026-09-25-desktop-layer-host-design.md) uses a top-level HWND_BOTTOM window, not WorkerW parenting. Rainmeter issue #377 is fixed (commit b1128fb21e, 4.5.22).
+
 ## Recommendation
 
 Prove the layer with Lively first (zero code, 30 min), then build a small own WebView2 host parented into the Progman/WorkerW layer, with mouse forwarding added to the existing HudHelper. Why:

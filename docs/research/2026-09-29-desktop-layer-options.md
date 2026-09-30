@@ -3,6 +3,8 @@
 Date: 2026-09-29. Scope: run the HUD page behind desktop icons without Wallpaper Engine (WE), Windows 11 24H2+, macOS second.
 Nothing installed or run; repo read-only. Web pages were fetched 2026-09-29; most GitHub pages show no date, so dates are given only where the source states one. Anything not checked is marked "unconfirmed".
 
+Decision: the spec (docs/superpowers/specs/2026-09-25-desktop-layer-host-design.md) uses a top-level HWND_BOTTOM window, not WorkerW parenting. Rainmeter issue #377 is fixed (commit b1128fb21e, 4.5.22).
+
 ## Recommendation
 
 Build a small native host: a WebView2 window parented into the shell's WorkerW/Progman layer under the icons (Option 1), modeled on the MIT-licensed wv2wall, with keyboard and mouse input coming from the hooks the repo already has (HudHelper.cs). Reasons:
