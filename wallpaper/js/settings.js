@@ -184,10 +184,10 @@ HUD.settingsPanel = (function () {
       if (s.group) body.append(h('h3', { class: 'settings-group' }, s.group));
       else body.append(buildRow(s));
       // the glitch only fires on beats, so a wallpaper that never receives audio looks like a
-      // slider that does nothing. wallpaper engine sends samples only while its per-wallpaper
-      // "Audio recording" box is ticked (off by default for a freshly imported project); the
-      // panel says so instead of leaving the user to guess. hidden outside we, where no feed
-      // exists and the test button is the only way to see the effect
+      // slider that does nothing. the panel says why instead of leaving the user to guess: in we,
+      // its per-wallpaper "Audio recording" box; in desktop mode (HudHost), audio.loopback in
+      // companion/config.json. hidden in a plain browser, where the test button is the only way
+      // to see the effect
       if (s.key === 'theme_glitch') body.append(audioHint = h('div', { class: 'settings-hint hidden' }));
     }
     body.append(h('div', { class: 'settings-foot' }, h('span', { class: 'settings-foot-text' }, 'Lock screen: the background as it looks now, without the widgets. Windows adds the day, date and time.'), lockBtn), status);
@@ -230,13 +230,41 @@ HUD.settingsPanel = (function () {
     none: ['No audio is reaching the wallpaper, so the glitch never fires on its own. In Wallpaper Engine select Desktop HUD and tick ', h('b', {}, 'Audio recording'), ' in the properties pane on the right; Test previews one beat meanwhile.'],
     flat: (app) => [`${app || 'A player'} is playing but Wallpaper Engine hears silence: it records the Windows default output device, and the music is going through another one. In Wallpaper Engine → Settings → General → Audio set `, h('b', {}, 'Audio input device'), ' to the device you listen through (or make that device the Windows default).'],
   };
+  // desktop mode (HudHost) has no wallpaper engine: the only feed is the companion's loopback capture
+  const DESKTOP_HINTS = {
+    none: ['No audio is reaching the HUD, so the glitch never fires on its own. Set ', h('b', {}, '"audio": { "loopback": true }'), ' in companion/config.json and restart the companion; Test previews one beat meanwhile.'],
+    flat: (app) => [`${app || 'A player'} is playing but the loopback feed hears silence: it records the Windows `, h('b', {}, 'default output device'), ', and the music is going through another one. Make the device you listen through the default (Settings → System → Sound → Output).'],
+  };
   let hintKind = null;
+
+  /**
+   * Decides which audio hint the settings panel shows.
+   *
+   * @param {{host: string, props: object, lastAt: number, lastLoudAt: number, playing: boolean, now: number}} s -
+   *   HUD.host, HUD.props, the audio feed's last-sample and last-loud times (ms), whether now playing
+   *   reports a track, and the current time (ms)
+   * @returns {'none'|'flat'|null} "none": no samples for 3 s; "flat": a track plays but nothing was loud for 8 s; null: no hint
+   * @example
+   * audioHintKind({ host: 'we', props: HUD.props, lastAt: 0, lastLoudAt: 0, playing: false, now: 5000 }); // 'none'
+   */
+  function audioHintKind({ host, props, lastAt, lastLoudAt, playing, now }) {
+    const wants = (host === 'we' || host === 'desktop') && props.use_theme !== false && props.theme_audio !== false;
+    if (!wants) return null;
+    if (now - lastAt > 3000) return 'none';
+    return playing && now - lastLoudAt > 8000 ? 'flat' : null;
+  }
+
+  /**
+   * Shows, swaps or hides the audio hint for the current feed state.
+   *
+   * @returns {void}
+   */
   function refreshAudioHint() {
-    const p = HUD.props, a = HUD.audio, now = performance.now();
-    const wants = HUD.inWallpaperEngine() && p.use_theme !== false && p.theme_audio !== false;
-    const kind = !wants ? null : now - a.lastAt > 3000 ? 'none' : (HUD.media.isPlaying() && now - a.lastLoudAt > 8000) ? 'flat' : null;
+    const a = HUD.audio;
+    const kind = audioHintKind({ host: HUD.host, props: HUD.props, lastAt: a.lastAt, lastLoudAt: a.lastLoudAt, playing: HUD.media.isPlaying(), now: performance.now() });
     audioHint.classList.toggle('hidden', !kind);
-    if (kind && kind !== hintKind) audioHint.replaceChildren(...(kind === 'flat' ? HINTS.flat(HUD.media.app()) : HINTS.none));
+    const hints = HUD.host === 'desktop' ? DESKTOP_HINTS : HINTS;
+    if (kind && kind !== hintKind) audioHint.replaceChildren(...(kind === 'flat' ? hints.flat(HUD.media.app()) : hints.none));
     hintKind = kind;
   }
 
@@ -279,5 +307,5 @@ HUD.settingsPanel = (function () {
     HUD.onProps(() => { if (!panel.classList.contains('hidden')) refresh(); });
   }
 
-  return { start, open, close, toggle, SCHEMA };
+  return { start, open, close, toggle, SCHEMA, audioHintKind };
 })();
