@@ -2,7 +2,7 @@
 //   node --test companion/src/config.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULTS } from './config.js';
+import { DEFAULTS, validateDesktopHost } from './config.js';
 
 test('the filer model unloads within 30 s idle: wake is about 1.6 s, idle vram is wasted', () => {
   const s = DEFAULTS.llm.sleepSeconds;
@@ -11,4 +11,29 @@ test('the filer model unloads within 30 s idle: wake is about 1.6 s, idle vram i
 
 test('the loopback audio feed is off by default: output capture starts only when config.json opts in', () => {
   assert.equal(DEFAULTS.audio.loopback, false);
+});
+
+test('desktop mode is off by default and aims at the single non-primary monitor', () => {
+  assert.deepEqual(DEFAULTS.desktopHost, { enabled: false, monitor: 'secondary' });
+});
+
+test('validateDesktopHost accepts the defaults and a monitor name', () => {
+  assert.deepEqual(validateDesktopHost({ enabled: false, monitor: 'secondary' }), []);
+  assert.deepEqual(validateDesktopHost({ enabled: true, monitor: 'MSI MP165 E6' }), []);
+});
+
+test('validateDesktopHost rejects an enabled that is not a boolean', () => {
+  const problems = validateDesktopHost({ enabled: 'yes', monitor: 'secondary' });
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /desktopHost.enabled must be true or false/);
+});
+
+test('validateDesktopHost rejects an empty or missing monitor', () => {
+  assert.match(validateDesktopHost({ enabled: true, monitor: '  ' })[0], /desktopHost.monitor must be/);
+  assert.match(validateDesktopHost({ enabled: true })[0], /desktopHost.monitor must be/);
+});
+
+test('validateDesktopHost rejects a desktopHost that is not an object', () => {
+  assert.match(validateDesktopHost(null)[0], /desktopHost must be an object/);
+  assert.match(validateDesktopHost([])[0], /desktopHost must be an object/);
 });

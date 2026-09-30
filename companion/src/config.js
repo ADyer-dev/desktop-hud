@@ -128,6 +128,15 @@ export const DEFAULTS = {
     // stored anywhere; only the numbers leave the helper. off by default.
     loopback: false,
   },
+  desktopHost: {
+    // desktop layer host (issue #1): HudHost.exe shows the HUD at the back of the desktop on one
+    // monitor, over the normal windows wallpaper and under every app window, without wallpaper
+    // engine. off by default: wallpaper engine stays the host. monitor: "primary", "secondary"
+    // (the single non-primary monitor) or a monitor's friendly name as windows shows it in
+    // settings, e.g. "MSI MP165 E6". a missing monitor falls back to the primary
+    enabled: false,
+    monitor: 'secondary',
+  },
 };
 
 function merge(base, over) {
@@ -136,6 +145,29 @@ function merge(base, over) {
     out[k] = v && typeof v === 'object' && !Array.isArray(v) ? merge(base[k] || {}, v) : v;
   }
   return out;
+}
+
+/**
+ * Checks the desktopHost config block before the companion starts HudHost.exe.
+ *
+ * @param {unknown} dh - cfg.desktopHost after the merge with DEFAULTS
+ * @returns {string[]} one actionable message per problem; empty when the block is valid
+ * @example
+ * const problems = validateDesktopHost(cfg.desktopHost);
+ * if (problems.length) log(`desktop host off: ${problems.join('; ')}`);
+ */
+export function validateDesktopHost(dh) {
+  if (!dh || typeof dh !== 'object' || Array.isArray(dh)) {
+    return ['desktopHost must be an object like { "enabled": true, "monitor": "secondary" } in companion/config.json'];
+  }
+  const problems = [];
+  if (typeof dh.enabled !== 'boolean') {
+    problems.push(`desktopHost.enabled must be true or false in companion/config.json (got ${JSON.stringify(dh.enabled)})`);
+  }
+  if (typeof dh.monitor !== 'string' || !dh.monitor.trim()) {
+    problems.push(`desktopHost.monitor must be "primary", "secondary" or a monitor name as Windows shows it (got ${JSON.stringify(dh.monitor)})`);
+  }
+  return problems;
 }
 
 export function loadConfig() {
