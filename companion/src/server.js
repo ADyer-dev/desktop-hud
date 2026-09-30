@@ -5,9 +5,11 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { decideDrop, isShellWindow } from './dock.js';
 import { WebSocketServer } from 'ws';
-import { loadConfig, ROOT, DATA_DIR } from './config.js';
+import { loadConfig, validateDesktopHost, ROOT, DATA_DIR } from './config.js';
 import { Terminals, cleanEnv } from './terminals.js';
 import { Helper } from './helper.js';
+import { Host } from './host.js';
+import { hostConflict } from './host-kind.js';
 import { Notifications } from './notifications.js';
 import { Calendar } from './calendar.js';
 import { Store } from './store.js';
@@ -30,6 +32,7 @@ const cfg = loadConfig();
 const WALLPAPER_DIR = path.resolve(ROOT, '..', 'wallpaper');
 const terms = new Terminals(cfg.terminal);
 const helper = new Helper(log);
+const host = new Host(log); // HudHost.exe, the desktop layer (desktopHost in config.json)
 const notifs = new Notifications(cfg.notifications, log);
 const calendar = new Calendar(cfg.calendar, log);
 const store = new Store();
@@ -175,6 +178,11 @@ wss.on('connection', (ws) => {
       if (m.t === 'hello' && tokenOk(m.token)) {
         ws.hud.authed = true;
         ws.hud.role = m.role === 'attach' ? 'attach' : 'widget';
+        // which program shows this HUD (desktop / we / browser); two HUDs of different kinds fight
+        // over terminal size and key relay, so the log says to turn one off
+        ws.hud.host = typeof m.host === 'string' ? m.host : 'unknown';
+        const conflict = hostConflict([...clients].map((c) => c.hud), ws.hud);
+        if (conflict) log(conflict);
         clearTimeout(authTimer);
         clients.add(ws);
         send(ws, snapshot());
@@ -375,6 +383,18 @@ notifs.on('changed', (items) => broadcast({ t: 'notifs', items }));
 llm.on('status', (s) => broadcast({ t: 'llm.status', ...s }));
 calendar.on('changed', (events) => broadcast({ t: 'events', events }));
 
+/**
+ * Starts HudHost.exe when desktopHost.enabled is set and the block is valid; logs why not otherwise.
+ *
+ * @returns {void}
+ */
+function startDesktopHost() {
+  const problems = validateDesktopHost(cfg.desktopHost);
+  if (problems.length) { log(`desktop host off: ${problems.join('; ')}`); return; }
+  if (!cfg.desktopHost.enabled) return;
+  host.start({ port: cfg.port, token: cfg.token, monitor: cfg.desktopHost.monitor, pid: process.pid });
+}
+
 server.listen(cfg.port, '127.0.0.1', () => {
   log(`desktop-hud companion on http://127.0.0.1:${cfg.port}`);
   fs.writeFileSync(path.join(DATA_DIR, 'companion.pid'), String(process.pid));
@@ -382,6 +402,7 @@ server.listen(cfg.port, '127.0.0.1', () => {
   helper.setPushToTalk(voice.helperCommand); // before start: the chord goes out with the first spawn
   helper.setAudio(cfg.audio.loopback === true); // off unless config.json opts in
   helper.start();
+  startDesktopHost(); // after listen: the host's page loads from this server
   notifs.start();
   calendar.start();
   llm.start();
@@ -392,6 +413,7 @@ server.listen(cfg.port, '127.0.0.1', () => {
 function shutdown() {
   store.flush();
   helper.stop();
+  host.stop();
   llm.stop();
   voice.stop();
   if (enrichLlm !== llm) enrichLlm.stop();
