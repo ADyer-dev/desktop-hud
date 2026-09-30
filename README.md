@@ -11,6 +11,7 @@ wallpaper/   the WE web wallpaper (HTML/CSS/JS, xterm.js)
 companion/   local Node service: PTYs, notifications, calendar, storage
   helper/    HudHelper.cs – native keyboard relay, clipboard, media sessions
              MediaSessionPicker.cs – which media session the HUD follows (pure, unit tested)
+             HudHost.cs + HostWindow.cs … – desktop mode host (WebView2), HostLogic.cs its unit-tested rules
 install.ps1  one-shot setup (idempotent – re-run after any change)
 ```
 
@@ -104,6 +105,43 @@ widget is otherwise read-only, and these links are
 secrets (anyone holding one can read that calendar); `config.json` is git-ignored. Other config
 sections still need a restart (`install.ps1 -Restart`, or `stop-companion.ps1` then
 `start-companion.vbs`).
+
+### Desktop mode (no Wallpaper Engine)
+
+`HudHost.exe` shows the HUD as a layer at the back of the desktop on one monitor: over the
+normal Windows wallpaper (slideshows keep working), under every app window, clickable and
+typeable. It uses the WebView2 runtime that ships with Windows 11 (Evergreen, updated by
+Microsoft). Off by default; turn it on in `companion/config.json`:
+
+```json
+{ "desktopHost": { "enabled": true, "monitor": "MSI MP165 E6" } }
+```
+
+`monitor` is `"primary"`, `"secondary"` (the single non-primary monitor) or a monitor name
+exactly as Settings → System → Display shows it. A missing monitor falls back to the primary,
+and the HUD moves back when it returns.
+
+1. Unload the Desktop HUD wallpaper in Wallpaper Engine (two HUDs fight over the terminal size
+   and the key relay; the companion log warns when both connect).
+2. Run `install.ps1 -Restart` (this ends every terminal session). It downloads the pinned
+   WebView2 SDK (checked by SHA-256 and Microsoft's signature), runs the C# unit tests, builds
+   `HudHost.exe`, and skips the Wallpaper Engine sync while desktop mode is on.
+3. The HUD covers the desktop icons on its monitor: hide them (right-click the desktop → View →
+   Show desktop icons) or delete them.
+4. To see the Windows wallpaper, turn off **Dark Girl background** in the HUD's Settings; a
+   theme, image or video you pick there paints over the wallpaper.
+5. Audio reactivity needs `"audio": { "loopback": true }` in `companion/config.json`.
+
+Right-click on empty HUD space opens the Windows desktop menu with **Display settings** and
+**Personalize** on top. It is the classic menu: *View*, *Sort by* and *Refresh* may be missing
+or grayed. The HUD pauses drawing (terminals keep running) while a window covers its monitor,
+the session is locked, or the display is off. Win+D shows it above the desktop; click it and
+type as usual.
+
+Troubleshooting: logs are the `host:` lines in `companion/data/companion.log`. Microsoft
+Defender may flag `HudHost.exe`, a locally built exe that hosts a browser and shell menus;
+install.ps1 builds it from `companion/helper/*.cs`, so allow it there. `HudHost.exe
+--dwm-transparency` is the fallback transparency method if the page shows a black background.
 
 ## Using it
 
