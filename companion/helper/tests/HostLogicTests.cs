@@ -76,6 +76,12 @@ static class HostLogicTests
     /// <returns>The list.</returns>
     static List<WindowFacts> Ws(params WindowFacts[] w) { return new List<WindowFacts>(w); }
 
+    /// <summary>Sets a monitor fixture's work area.</summary>
+    /// <param name="m">The monitor.</param>
+    /// <param name="work">The work area (the monitor minus taskbars).</param>
+    /// <returns>The same monitor, for chaining.</returns>
+    static MonitorInfo WithWork(MonitorInfo m, ScreenRect work) { m.Work = work; return m; }
+
     // more fixtures are added above this line
 
     /// <summary>Throws when two values differ.</summary>
@@ -379,6 +385,45 @@ static class HostLogicTests
             }),
             T("Status refuses an odd number of name/value items", () => {
                 Throws<ArgumentException>(() => HostLogic.Status("x", "lonely"));
+            }),
+            T("placement: the HUD fills the work area above a bottom taskbar", () => {
+                var work = new ScreenRect(2560, 811, 4480, 1819);
+                Eq(work, HostLogic.Placement(WithWork(Msi(), work)));
+            }),
+            T("placement: a taskbar on the top, left or right edge leaves that edge free", () => {
+                foreach (var work in new[] { new ScreenRect(2560, 883, 4480, 1891), new ScreenRect(2632, 811, 4480, 1891), new ScreenRect(2560, 811, 4408, 1891) })
+                    Eq(work, HostLogic.Placement(WithWork(Msi(), work)));
+            }),
+            T("placement: an auto-hide taskbar leaves the full monitor", () => {
+                Eq(new ScreenRect(2560, 811, 4480, 1891), HostLogic.Placement(Msi()));
+            }),
+            T("placement: a monitor left of the primary keeps its negative coordinates", () => {
+                var work = new ScreenRect(-1872, 0, 0, 1080);
+                ScreenRect r = HostLogic.Placement(WithWork(LeftOfPrimary(), work));
+                Eq(work, r); Eq(-1872, r.Left); Eq(1872, r.Width);
+            }),
+            T("placement at 150 %: a 72 px taskbar leaves 1920x1008 physical, 1280x672 css", () => {
+                ScreenRect r = HostLogic.Placement(WithWork(Msi(), new ScreenRect(2560, 811, 4480, 1819)));
+                Eq(1920, r.Width); Eq(1008, r.Height);
+                Eq(1280.0, HostLogic.CssPixels(r.Width, 144)); Eq(672.0, HostLogic.CssPixels(r.Height, 144));
+            }),
+            T("placement: an empty work area or one outside the monitor falls back to the monitor rectangle", () => {
+                var bounds = new ScreenRect(2560, 811, 4480, 1891);
+                foreach (var work in new[] { new ScreenRect(0, 0, 0, 0), new ScreenRect(2560, 811, 2560, 1891), new ScreenRect(0, 0, 1920, 1080), new ScreenRect(2500, 811, 4480, 1891) })
+                    Eq(bounds, HostLogic.Placement(WithWork(Msi(), work)));
+            }),
+            T("a new work area on the same monitor re-places at once", () => {
+                var bottom = WithWork(Msi(), new ScreenRect(2560, 811, 4480, 1819));
+                Eq(true, HostLogic.WorkAreaChanged(Msi(), bottom));
+                Eq(true, HostLogic.WorkAreaChanged(bottom, Msi()));
+            }),
+            T("the same work area, another monitor or a resized monitor is not a work area change", () => {
+                var bottom = WithWork(Msi(), new ScreenRect(2560, 811, 4480, 1819));
+                Eq(false, HostLogic.WorkAreaChanged(bottom, WithWork(Msi(), new ScreenRect(2560, 811, 4480, 1819))));
+                Eq(false, HostLogic.WorkAreaChanged(Msi(), Primary()));
+                var resized = Msi(); resized.Bounds = new ScreenRect(2560, 811, 5120, 2251); resized.Work = new ScreenRect(2560, 811, 5120, 2179);
+                Eq(false, HostLogic.WorkAreaChanged(Msi(), resized));
+                Eq(false, HostLogic.WorkAreaChanged(null, Msi())); Eq(false, HostLogic.WorkAreaChanged(Msi(), null));
             }),
             // more tests are added above this line
         };

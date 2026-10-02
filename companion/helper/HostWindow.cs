@@ -1,4 +1,5 @@
-// HostWindow: the HUD's window. A borderless form that fills one monitor, is per-pixel
+// HostWindow: the HUD's window. A borderless form that fills one monitor's work area (the
+// monitor minus taskbars; HostLogic.Placement), follows taskbar changes, is per-pixel
 // transparent (WS_EX_NOREDIRECTIONBITMAP; --dwm-transparency switches to
 // DwmExtendFrameIntoClientArea with a black background) and sits at the bottom of the z-order
 // (DesktopZOrder.cs). It hosts WebView2 on http://127.0.0.1:<port>/?host=desktop. Every window
@@ -24,6 +25,7 @@ using Microsoft.Web.WebView2.WinForms;
 /// <summary>The HUD's borderless, transparent, bottom-pinned window and its WebView2 view. UI thread only.</summary>
 sealed class HostWindow : Form
 {
+    const int WM_SETTINGCHANGE = 0x001A, SPI_SETWORKAREA = 0x002F;
     const int WM_SIZE = 0x0005, WM_DRAWITEM = 0x002B, WM_MEASUREITEM = 0x002C, WM_WINDOWPOSCHANGING = 0x0046,
         WM_DISPLAYCHANGE = 0x007E, WM_SYSCOMMAND = 0x0112, WM_INITMENUPOPUP = 0x0117, WM_MENUCHAR = 0x0120,
         WM_POWERBROADCAST = 0x0218, WM_WTSSESSION_CHANGE = 0x02B1, WM_DPICHANGED = 0x02E0;
@@ -103,8 +105,8 @@ sealed class HostWindow : Form
         AutoScaleMode = AutoScaleMode.None;
         Text = "Desktop HUD";
         BackColor = Color.Black;
-        // the physical monitor rectangle before the handle exists, so the window is created at that monitor's DPI
-        Bounds = ToRectangle(monitor.Bounds);
+        // the physical work area before the handle exists, so the window is created at that monitor's DPI
+        Bounds = ToRectangle(HostLogic.Placement(monitor));
         view = NewView();
         Controls.Add(view);
         navRetry.Interval = 2000;
@@ -203,7 +205,7 @@ sealed class HostWindow : Form
         base.OnFormClosed(e);
     }
 
-    /// <summary>The z-order guard, minimize and close refusal, menu forwarding, activation report, session, power, DPI and display changes.</summary>
+    /// <summary>The z-order guard, minimize and close refusal, menu forwarding, activation report, session, power, DPI, display and work area changes.</summary>
     /// <param name="m">The message.</param>
     protected override void WndProc(ref Message m)
     {
@@ -249,6 +251,10 @@ sealed class HostWindow : Form
             case WM_DISPLAYCHANGE:
                 RecheckMonitor();
                 break;
+            case WM_SETTINGCHANGE:
+                // Explorer broadcasts SPI_SETWORKAREA when a taskbar moves, resizes, toggles auto-hide or restarts
+                if (m.WParam.ToInt64() == SPI_SETWORKAREA) RecheckMonitor();
+                break;
             case WM_POWERBROADCAST:
                 OnPowerBroadcast(m.WParam.ToInt64(), m.LParam);
                 break;
@@ -285,27 +291,33 @@ sealed class HostWindow : Form
         if (zorder != null) zorder.Reapply();
     }
 
-    /// <summary>Sets the window to the monitor's physical rectangle and lays WebView2 out again.</summary>
+    /// <summary>Sets the window to the monitor's physical work area (HostLogic.Placement) and lays WebView2 out again.</summary>
     void FitToMonitor()
     {
-        Bounds = ToRectangle(monitor.Bounds);
+        Bounds = ToRectangle(HostLogic.Placement(monitor));
         PerformLayout();
     }
 
-    /// <summary>Re-evaluates the monitor choice; moves only after the target held for 2 s (HostLogic.MoveDebounceMs).</summary>
+    /// <summary>Re-evaluates the monitor choice. A work area change on the same monitor re-places at once; a move to another monitor waits until the target held for 2 s (HostLogic.MoveDebounceMs).</summary>
     void RecheckMonitor()
     {
         MonitorChoice choice = HostLogic.ChooseMonitor(DisplayMonitors.List(), config.Monitor);
         if (choice.Log != null && choice.Log != lastMonitorLog) emit(HostLogic.Status("log", "message", choice.Log));
         lastMonitorLog = choice.Log;
         if (choice.Monitor == null) { moveCheck.Stop(); return; }
-        if (moves.Update(HostLogic.MonitorKey(choice.Monitor), clock.ElapsedMilliseconds)) {
-            monitor = choice.Monitor;
-            FitToMonitor();
-            pause.SetWorkArea(monitor.Work);
-            EmitPlacement();
-        }
+        if (HostLogic.WorkAreaChanged(monitor, choice.Monitor)) Place(choice.Monitor);
+        if (moves.Update(HostLogic.MonitorKey(choice.Monitor), clock.ElapsedMilliseconds)) Place(choice.Monitor);
         moveCheck.Enabled = moves.Pending;
+    }
+
+    /// <summary>Puts the HUD on a monitor reading: fits the window, gives the pause watch the new work area, writes the placement line.</summary>
+    /// <param name="m">The monitor, read after the change.</param>
+    void Place(MonitorInfo m)
+    {
+        monitor = m;
+        FitToMonitor();
+        pause.SetWorkArea(monitor.Work);
+        EmitPlacement();
     }
 
     /// <summary>Re-check tick while a monitor move is pending.</summary>
@@ -313,10 +325,11 @@ sealed class HostWindow : Form
     /// <param name="e">Event data.</param>
     void OnMoveCheck(object sender, EventArgs e) { RecheckMonitor(); }
 
-    /// <summary>Writes the placement status line: monitor, rectangle, and the DPI read after placement.</summary>
+    /// <summary>Writes the placement status line: monitor, monitor rectangle, the rectangle the window fills, and the DPI read after placement.</summary>
     void EmitPlacement()
     {
-        emit(HostLogic.Status("monitor", "name", HostLogic.DisplayName(monitor), "rect", monitor.Bounds.ToString(), "dpi", GetDpiForWindow(Handle)));
+        emit(HostLogic.Status("monitor", "name", HostLogic.DisplayName(monitor), "rect", monitor.Bounds.ToString(),
+            "placed", HostLogic.Placement(monitor).ToString(), "dpi", GetDpiForWindow(Handle)));
     }
 
     /// <summary>Creates the environment and the controller, up to 3 tries 1 s apart (after a runtime update the old browser process may still hold the user data folder).</summary>

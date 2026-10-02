@@ -4,7 +4,7 @@
 //
 // protocol
 //   stdin : one line {"port":17865,"token":"...","monitor":"secondary","pid":1234}; later lines are ignored
-//   stdout: {"t":"config"} {"t":"monitor","name","rect","dpi"} {"t":"webview","runtime"} {"t":"nav","ok","status","error"}
+//   stdout: {"t":"config"} {"t":"monitor","name","rect","placed","dpi"} {"t":"webview","runtime"} {"t":"nav","ok","status","error"}
 //           {"t":"zorder","state":"normal|show-desktop|shell-absent"} {"t":"pause","paused","why"}
 //           {"t":"menu","x","y"} {"t":"link","opened"} {"t":"blocked","what"} {"t":"ignored","what"}
 //           {"t":"activated","click"} (click false = the HUD took the foreground without a click: a bug)

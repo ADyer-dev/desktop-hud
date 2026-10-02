@@ -2,7 +2,7 @@
 // only, no Win32 calls and no clock reads: every time-based rule takes nowMs, so the unit tests
 // (tests/HostLogicTests.cs, run by tests/run-tests.ps1) drive every rule without Windows state.
 //
-// covered here: monitor choice and name match, move debounce, the navigation allow rule, the
+// covered here: monitor choice and name match, work area placement, move debounce, the navigation allow rule, the
 // external link rule, page message validation, css-to-screen conversion, icon host and
 // show-desktop state, the pause rule, the idle gate, the render reload cap, and the formats of
 // the stdin config line, the argv and the stdout status lines.
@@ -169,6 +169,33 @@ static class HostLogic
     public static string MonitorKey(MonitorInfo m)
     {
         return DisplayName(m) + "@" + m.Bounds;
+    }
+
+    /// <summary>The rectangle the HUD window fills on a monitor: its work area, so taskbars stay uncovered.</summary>
+    /// <param name="m">The monitor.</param>
+    /// <returns>The work area; the monitor rectangle when the work area is empty or not inside the monitor.</returns>
+    /// <remarks>
+    /// Physical pixels, so 150 % scaling needs no conversion here (the page sees CssPixels of the size).
+    /// A taskbar on any edge only moves that edge; an auto-hide taskbar reserves nothing, so the work
+    /// area is the whole monitor. Coordinates left of the primary stay negative.
+    /// </remarks>
+    /// <example>Placement(msi with a 72 px bottom taskbar) is 2560,811,4480,1819.</example>
+    public static ScreenRect Placement(MonitorInfo m)
+    {
+        ScreenRect w = m.Work;
+        return w.Width > 0 && w.Height > 0 && m.Bounds.Contains(w) ? w : m.Bounds;
+    }
+
+    /// <summary>Decides whether a fresh reading of the placed monitor only moved its work area (taskbar moved, resized or auto-hide toggled).</summary>
+    /// <param name="placed">The monitor the HUD is on now.</param>
+    /// <param name="fresh">The monitor the rules pick right now, read after the change.</param>
+    /// <returns>True when both are the same placement (<see cref="MonitorKey"/>) and their <see cref="Placement"/> differs.</returns>
+    /// <remarks>Such a change re-places at once; a different monitor or monitor rectangle still goes through <see cref="MoveDebounce"/>.</remarks>
+    /// <example>WorkAreaChanged(msi, msi with a bottom taskbar) is true; WorkAreaChanged(msi, primary) is false.</example>
+    public static bool WorkAreaChanged(MonitorInfo placed, MonitorInfo fresh)
+    {
+        if (placed == null || fresh == null || MonitorKey(placed) != MonitorKey(fresh)) return false;
+        return !Placement(placed).Equals(Placement(fresh));
     }
 
     /// <summary>Lists monitors for a log line.</summary>
