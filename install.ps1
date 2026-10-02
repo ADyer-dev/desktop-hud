@@ -32,6 +32,9 @@ $Node      = Join-Path $NodeDir 'node.exe'
 $NodeVer   = 'v24.21.0'
 
 function Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
+# shared with the Restart HUD / Start HUD shortcuts: paths, the launcher text, the shortcuts (issue #25)
+. (Join-Path $Root 'scripts\hud-control.ps1')
+$HudPaths = Get-HudPaths -Root $Root
 $utf8 = New-Object Text.UTF8Encoding $false  # no BOM (PS 5.1's -Encoding UTF8 adds one; node's JSON.parse rejects it)
 
 # ---------------------------------------------------------------- 1. Node runtime (portable, no system install)
@@ -149,6 +152,7 @@ function Stop-DesktopHost {
 $pidFile   = Join-Path $Companion 'data\companion.pid'
 $stampFile = Join-Path $Companion 'data\companion.stamp'
 New-Item -ItemType Directory -Force (Split-Path $stampFile) | Out-Null  # fresh clone: config.js creates data/ only once the companion runs
+New-Item -ItemType Directory -Force $HudPaths.LogDir | Out-Null  # every HUD log, rotating (companion/src/logs.js)
 $running = $null
 if (Test-Path $pidFile) {
   $old = Get-Content $pidFile -ErrorAction SilentlyContinue
@@ -314,13 +318,9 @@ if ($DesktopMode) {
 }
 
 # ---------------------------------------------------------------- 8. launcher + startup
-$vbs = Join-Path $Root 'start-companion.vbs'
-@"
-' Starts the Desktop HUD companion with no console window.
-Set sh = CreateObject("WScript.Shell")
-sh.CurrentDirectory = "$Companion"
-sh.Run """$Node"" src\server.js", 0, False
-"@ | Set-Content $vbs -Encoding ASCII
+$vbs = $HudPaths.Vbs
+# node with no window, its stderr into data\logs\companion-stderr.log (a crash before logging starts)
+[IO.File]::WriteAllText($vbs, (Get-HudLauncherVbs -Paths $HudPaths), [Text.Encoding]::ASCII)
 
 # HUD Bash / HUD PowerShell: shells that live in the companion, so their windows can be
 # dragged into the wallpaper's terminal widget and popped back out.
@@ -347,6 +347,14 @@ $fragment = @{ profiles = @(
 ) }
 [IO.File]::WriteAllText((Join-Path $fragDir 'hud.json'), ($fragment | ConvertTo-Json -Depth 5), $utf8)
 
+# Restart HUD / Start HUD (scripts/restart-hud.ps1, start-hud.ps1) and Restart airhub (polyframe's
+# airhub/server/restart-server.ps1, only when that checkout sits next to this one), in the Start
+# menu and on the desktop. Re-runs overwrite them; a stale Restart airhub is removed.
+Step 'Creating Restart HUD / Start HUD / Restart airhub shortcuts'
+$AirhubRestart = Join-Path (Split-Path $Root -Parent) 'polyframe\airhub\server\restart-server.ps1'
+$hudShortcuts = Get-HudShortcutSpecs -Root $Root -AirhubScript $AirhubRestart
+Set-HudShortcuts -Specs $hudShortcuts -Folders @($programs, [Environment]::GetFolderPath('Desktop'))
+
 $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'Desktop HUD companion.lnk'
 if (-not $NoStartup) {
   Step 'Registering companion to start at logon'
@@ -368,7 +376,7 @@ if (-not $NoStart -and -not $KeepCompanion) {
     Invoke-WebRequest "http://127.0.0.1:$($cfg.port)/" -UseBasicParsing -TimeoutSec 3 | Out-Null
     Write-Host "Companion is up on http://127.0.0.1:$($cfg.port)" -ForegroundColor Green
   } catch {
-    Write-Warning "Companion didn't answer yet - check companion\data\companion.log"
+    Write-Warning "Companion didn't answer yet - check $($HudPaths.LogDir) (companion.log, companion-stderr.log)"
   }
 }
 

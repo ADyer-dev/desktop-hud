@@ -25,7 +25,7 @@ function fakeProc() {
 /**
  * Builds a Host wired to fakes: a spawn that records calls, a manual clock and a manual timer list.
  *
- * @param {{exists?: boolean}} [opts] - exists: false simulates a missing HudHost.exe
+ * @param {{exists?: boolean, out?: (msg: string) => void}} [opts] - exists: false simulates a missing HudHost.exe; out receives the host's own output
  * @returns {{host: Host, logs: string[], spawned: object[], timers: object[], setNow: (v: number) => void}} the harness
  */
 function harness(opts = {}) {
@@ -34,6 +34,7 @@ function harness(opts = {}) {
   const timers = [];
   let now = 0;
   const host = new Host((m) => logs.push(m), {
+    out: opts.out,
     exe: 'X:/helper/HudHost.exe',
     exists: () => opts.exists !== false,
     spawn: (exe, args, options) => { const p = fakeProc(); Object.assign(p, { exe, args, options }); spawned.push(p); return p; },
@@ -86,6 +87,19 @@ test('stderr lines are logged as host stderr', () => {
   host.start(CFG);
   spawned[0].stderr.emit('data', 'System.Exception: x\r\n   at Foo()\n');
   assert.deepEqual(logs, ['host stderr: System.Exception: x', 'host stderr: at Foo()']);
+});
+
+test('with deps.out, the host output goes there; fatal lines and the exit also reach the companion log', () => {
+  const out = [];
+  const { host, spawned, logs } = harness({ out: (m) => out.push(m) });
+  host.start(CFG);
+  spawned[0].stdout.emit('data', '{"t":"nav","ok":true}\n{"t":"fatal","message":"boom"}\n');
+  spawned[0].stderr.emit('data', 'trace\n');
+  spawned[0].emit('exit', 1, null);
+  assert.deepEqual(out, ['host: {"t":"nav","ok":true}', 'host fatal: boom', 'host stderr: trace']);
+  assert.equal(logs[0], 'host fatal: boom');
+  assert.match(logs[1], /host exited \(code 1; last: boom\)/);
+  assert.equal(logs.length, 2);
 });
 
 test('an exit schedules a respawn with the back-off and logs the reason and the last fatal message', () => {

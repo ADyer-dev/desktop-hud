@@ -22,21 +22,18 @@ import { Pulse } from './pulse.js';
 import { DecideFeed } from './decide.js';
 import { createBackgroundsRoute, backgroundFolder } from './backgrounds.js';
 import { createWidgetConfigRoute } from './widget-config.js';
+import { createLogger } from './logs.js';
 
-const LOG_FILE = path.join(DATA_DIR, 'companion.log');
-function log(msg) {
-  const line = `[${new Date().toISOString()}] ${msg}\n`;
-  process.stdout.write(line);
-  try { fs.appendFileSync(LOG_FILE, line); } catch { /* ignore */ }
-}
+// every log is a rotating file in data/logs (logs.js); the companion's own lines are echoed to stdout
+const log = createLogger('companion', { echo: process.stdout });
 process.on('uncaughtException', (e) => log(`uncaught: ${e.stack || e}`));
 process.on('unhandledRejection', (e) => log(`unhandled: ${e?.stack || e}`));
 
 const cfg = loadConfig();
 const WALLPAPER_DIR = path.resolve(ROOT, '..', 'wallpaper');
 const terms = new Terminals(cfg.terminal);
-const helper = new Helper(log);
-const host = new Host(log); // HudHost.exe, the desktop layer (desktopHost in config.json)
+const helper = new Helper(log, createLogger('hudhelper'));
+const host = new Host(log, { out: createLogger('hudhost') }); // HudHost.exe, the desktop layer (desktopHost in config.json)
 const notifs = new Notifications(cfg.notifications, log);
 const calendar = new Calendar(cfg.calendar, log);
 const store = new Store();
@@ -46,11 +43,11 @@ const github = new GitHub(cfg.github, log);
 // a shared server is started with the explorer's window: a draft needs 4k tokens, an
 // exploration of a repo map plus eight tool results needs up to 32k
 const sharedEnrich = !cfg.llm.enrich.model || cfg.llm.enrich.model === cfg.llm.model;
-const llm = new Llm({ ...cfg.llm, contextTokens: sharedEnrich && cfg.llm.enrich.enabled ? Math.max(cfg.llm.contextTokens, cfg.llm.enrich.contextTokens) : cfg.llm.contextTokens }, log);
+const llm = new Llm({ ...cfg.llm, contextTokens: sharedEnrich && cfg.llm.enrich.enabled ? Math.max(cfg.llm.contextTokens, cfg.llm.enrich.contextTokens) : cfg.llm.contextTokens }, log, createLogger('llama-server'));
 const repos = new LocalRepos(cfg.github.repoRoots, log);
-const enrichLlm = sharedEnrich ? llm : new Llm({ ...cfg.llm, ...cfg.llm.enrich }, log);
+const enrichLlm = sharedEnrich ? llm : new Llm({ ...cfg.llm, ...cfg.llm.enrich }, log, createLogger('llama-enrich'));
 const enricher = new Enricher(cfg.llm.enrich, enrichLlm, repos, log);
-const voice = new Voice(cfg.voice, log);
+const voice = new Voice(cfg.voice, log, createLogger('whisper-server'));
 const pulse = new Pulse(cfg.airhub, log); // airhub's spend, limits and health stream (pulse panel)
 const decide = new DecideFeed(cfg.airhub, log); // airhub's open decisions, polled every 5 min (waiting-on-you panel)
 let enriching = false; // one exploration at a time: the server has one slot and the prompt cache is per conversation
@@ -393,7 +390,7 @@ helper.on('voice', async (v) => {
     toWidgets({ t: 'voice', phase: 'text', text });
   } catch (e) {
     log(`voice: ${e.message}`);
-    toWidgets({ t: 'voice', phase: 'error', message: e instanceof VoiceError ? e.message : 'transcription failed (see data/companion.log)' });
+    toWidgets({ t: 'voice', phase: 'error', message: e instanceof VoiceError ? e.message : 'transcription failed (see data/logs/companion.log)' });
   }
 });
 helper.on('foreground', (desktop) => broadcast({ t: 'foreground', desktop }));

@@ -156,7 +156,8 @@ or grayed. The HUD pauses drawing (terminals keep running) while a window covers
 the session is locked, or the display is off. Win+D shows it above the desktop; click it and
 type as usual.
 
-Troubleshooting: logs are the `host:` lines in `companion/data/companion.log`. Microsoft
+Troubleshooting: the host's output is in `companion/data/logs/hudhost.log` (see *Logs and
+restarting*); its exits and fatal errors are also in `companion.log` there. Microsoft
 Defender may flag `HudHost.exe`, a locally built exe that hosts a browser and shell menus;
 install.ps1 builds it from `companion/helper/*.cs`, so allow it there. `HudHost.exe
 --dwm-transparency` is the fallback transparency method if the page shows a black background.
@@ -502,11 +503,45 @@ the recording is a temp WAV deleted right after transcription.
 }
 ```
 
+## Logs and restarting
+
+Every HUD log is in one folder: `companion/data/logs/`.
+
+| File | What writes it |
+|---|---|
+| `companion.log` | the companion (also gets HudHost exits and fatal errors, llama/whisper crash lines) |
+| `companion-stderr.log` | the companion's stderr, overwritten on each start: a crash before logging starts lands here |
+| `hudhost.log` | HudHost.exe output (desktop mode) |
+| `hudhelper.log` | HudHelper.exe stderr |
+| `llama-server.log` | the drafting model server (`llama-enrich.log` when the explorer has its own server) |
+| `whisper-server.log` | the voice-note server |
+
+Each file rotates at 2 MiB: `name.log` becomes `name.log.1`, older files shift up to
+`name.log.5`, and the oldest is deleted.
+
+`install.ps1` adds three shortcuts to the Start menu and the desktop. Each runs as you (no
+admin prompt) and ends with a Windows notification:
+
+- **Restart HUD** (`scripts/restart-hud.ps1`): stops the companion, HudHost, HudHelper, the
+  companion's own llama-server and whisper-server, and the host's WebView2 processes, then
+  starts the companion the same way logon does and waits up to 20 s for it to answer. Every
+  terminal session in the HUD ends. Other llama-servers and other node processes keep running.
+- **Start HUD** (`scripts/start-hud.ps1`): does nothing when the companion already answers;
+  otherwise the same as Restart HUD.
+- **Restart airhub** (`scripts/restart-airhub.ps1`): runs polyframe's
+  `airhub/server/restart-server.ps1`. Only created when polyframe is cloned next to
+  desktop-hud.
+
+When the companion does not answer, the notification shows the log folder, an **Open logs**
+button, and the last 20 lines of `companion-stderr.log` (when it has text) or `companion.log`.
+Add `-WhatIf` to any of the three scripts to see what it would stop and start without
+touching anything. Self-tests: `scripts/tests/hud-control.test.ps1` (part of `npm test`).
+
 ## Development
 
 Open `http://127.0.0.1:17865/?token=<token>` in a browser (the install output prints it).
 Keyboard works natively there. Edit files in `wallpaper/`, then re-run `install.ps1 -NoStartup`
-to sync into Wallpaper Engine. Logs: `companion/data/companion.log`.
+to sync into Wallpaper Engine. Logs: `companion/data/logs/` (see *Logs and restarting*).
 
 `npm test` in `companion/` runs the tests. The wallpaper ones load `wallpaper/` in headless
 Chrome (or Edge; `CHROME_PATH` picks one) against a fake companion socket, so they need no
