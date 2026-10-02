@@ -23,6 +23,7 @@ HUD.windows = (function () {
     media:         { x: 0.385, y: 0.780, w: 0.230, h: 0.160 }, // overlay, under the chin
     pulse:         { x: 0.770, y: 0.645, w: 0.220, h: 0.220 },
     decide:        { x: 0.218, y: 0.585, w: 0.157, h: 0.230 }, // right of the calendar, left of now playing
+    wallpaper:     { x: 0.218, y: 0.830, w: 0.157, h: 0.150 }, // under waiting on you
     // settings cog: bottom-right corner, under the right column. its size is fixed in css
     // (.icon-widget, 34px at 100 %), the same as its data-minw/minh
     settings:      { x: 0.975, y: 0.950, w: 0.018, h: 0.032 },

@@ -72,7 +72,7 @@ function fakeClock() {
  *   list calls fail first, and names whose image fails to load
  * @returns {Promise<object>} the shuffler, the clock and the logs
  */
-async function rig({ images = ['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg'], listFails = 0, broken = [] } = {}) {
+async function rig({ images = ['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg'], listFails = 0, broken = [], weight = undefined, changed = undefined } = {}) {
   const { HUD } = loadPage();
   const clock = fakeClock();
   const log = { shown: [], preloaded: [], lists: 0, cleared: 0 };
@@ -85,6 +85,8 @@ async function rig({ images = ['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg'], listFails = 
     show: async (name) => { if (broken.includes(name)) return false; log.shown.push(name); return true; },
     preload: (name) => { log.preloaded.push(name); },
     clear: () => { log.cleared++; },
+    ...(weight ? { weight } : {}),
+    ...(changed ? { changed } : {}),
   });
   return { s, clock, log };
 }
@@ -260,8 +262,134 @@ test('isBright: a bright picture counts unless the dim setting darkens it enough
   assert.equal(HUD.backgrounds.isBright(null, 0), false, 'unknown brightness');
 });
 
-test('hud.css darkens the glass and shadows frameless text over photos', () => {
+test('hud.css darkens the glass and shadows frameless text over photos, per widget over a bright region', () => {
   const css = read('css', 'hud.css');
   assert.match(css, /html\.bg-photo [^{]*\.hero-day/);
-  assert.match(css, /html\.bg-bright \{[^}]*--glass:/);
+  assert.match(css, /html\.bg-photo \.win\.bg-bright \{[^}]*--glass:/);
+  assert.doesNotMatch(css, /html\.bg-bright/, 'no page-wide bright rule: each widget measures its own region (#18)');
+});
+
+// ---------------------------------------------------------------- wallpaper controller (#12)
+
+test('pickNext with weights: a hidden picture (weight 0) never comes; a favourite comes about 3 times as often', () => {
+  const { pickNext } = loadPage().HUD.backgrounds;
+  const weight = (n) => ({ hid: 0, fav: 3 }[n] ?? 1);
+  const seen = { a: 0, fav: 0, hid: 0, b: 0 };
+  for (let i = 0; i < 1000; i++) seen[pickNext(['a', 'fav', 'hid', 'b'], null, () => i / 1000, weight)]++;
+  assert.equal(seen.hid, 0);
+  assert.ok(Math.abs(seen.fav / seen.a - 3) < 0.1, JSON.stringify(seen));
+  assert.equal(pickNext(['hid'], null, () => 0.5, weight), null, 'every picture hidden: none');
+  assert.equal(pickNext(['a', 'hid'], 'a', () => 0.5, weight), 'a', 'the only eligible picture is shown again');
+});
+
+test('prev shows the picture before; with nothing before it does nothing', async () => {
+  const { s, log } = await rig();
+  s.setConfig({ folder: 'C:/walls', minutes: 15 });
+  await settle();
+  s.prev();
+  await settle();
+  assert.equal(log.shown.length, 1, 'no history yet');
+  s.next();
+  await settle();
+  s.next();
+  await settle();
+  assert.equal(log.shown.length, 3);
+  s.prev();
+  await settle();
+  assert.equal(log.shown.at(-1), log.shown[1]);
+  s.prev();
+  await settle();
+  assert.equal(log.shown.at(-1), log.shown[0]);
+  assert.equal(s.state().current, log.shown[0]);
+});
+
+test('hold stops the shuffle until released; next still works while held; release runs a full interval', async () => {
+  const { s, clock, log } = await rig();
+  s.setConfig({ folder: 'C:/walls', minutes: 15 });
+  await settle();
+  s.hold(true);
+  assert.equal(s.state().held, true);
+  await clock.advance(120 * 60000);
+  assert.equal(log.shown.length, 1, 'held: no change');
+  s.next();
+  await settle();
+  assert.equal(log.shown.length, 2, 'a click on next still changes it');
+  await clock.advance(120 * 60000);
+  assert.equal(log.shown.length, 2);
+  s.hold(false);
+  await clock.advance(15 * 60000 - 1);
+  assert.equal(log.shown.length, 2);
+  await clock.advance(1);
+  assert.equal(log.shown.length, 3);
+});
+
+test('hold and the hidden-page pause are separate: releasing one keeps the other', async () => {
+  const { s, clock, log } = await rig();
+  s.setConfig({ folder: 'C:/walls', minutes: 15 });
+  await settle();
+  s.hold(true);
+  s.pause();
+  s.resume();
+  await clock.advance(60 * 60000);
+  assert.equal(log.shown.length, 1);
+});
+
+test('the shuffle skips hidden pictures, also a preloaded one that was hidden after', async () => {
+  const hidden = new Set(['b.jpg', 'c.jpg']);
+  const { s, clock, log } = await rig({ weight: (n) => (hidden.has(n) ? 0 : 1) });
+  s.setConfig({ folder: 'C:/walls', minutes: 1 });
+  await settle();
+  hidden.add(log.preloaded.at(-1));
+  for (let i = 0; i < 6; i++) await clock.advance(60000);
+  assert.ok(log.shown.every((n) => !hidden.has(n) || n === log.shown[0]), JSON.stringify(log.shown));
+});
+
+test('state names the picture on screen and the eligible count; changed() fires on each change', async () => {
+  let changes = 0;
+  const { s } = await rig({ weight: (n) => (n === 'd.jpg' ? 0 : 1), changed: () => { changes++; } });
+  assert.equal(s.state().current, null);
+  s.setConfig({ folder: 'C:/walls', minutes: 15 });
+  await settle();
+  const st = s.state();
+  assert.ok(['a.jpg', 'b.jpg', 'c.jpg'].includes(st.current), st.current);
+  assert.equal(st.count, 3, 'd.jpg is hidden');
+  assert.ok(changes > 0);
+});
+
+test('coverCrop: the part of a picture object-fit: cover shows on a screen', () => {
+  const { coverCrop } = loadPage().HUD.backgrounds;
+  /**
+   * Rounds a crop to 0.01 px so float noise does not fail the comparison.
+   *
+   * @param {{sx: number, sy: number, sw: number, sh: number}} c - the crop
+   * @returns {number[]} sx, sy, sw, sh rounded
+   */
+  const r = (c) => [c.sx, c.sy, c.sw, c.sh].map((v) => Math.round(v * 100) / 100);
+  assert.deepEqual(r(coverCrop(1920, 1080, 1920, 1080)), [0, 0, 1920, 1080]);
+  assert.deepEqual(r(coverCrop(4000, 1000, 1600, 900)), [1111.11, 0, 1777.78, 1000], 'a wide picture loses its sides');
+  assert.deepEqual(r(coverCrop(1000, 2000, 1000, 500)), [0, 750, 1000, 500], 'a tall picture loses top and bottom');
+  assert.equal(coverCrop(0, 0, 1920, 1080), null, 'no size yet');
+});
+
+test('regionLuma: the mean brightness of the grid cells under a screen rect', () => {
+  const { regionLuma } = loadPage().HUD.backgrounds;
+  // a 4x2 grid: left half white, right half black
+  const W = 4, H = 2, data = [];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) data.push(...(x < 2 ? [255, 255, 255, 255] : [0, 0, 0, 255]));
+  const grid = { data, w: W, h: H };
+  const view = { w: 400, h: 200 };
+  assert.equal(regionLuma(grid, { x: 0, y: 0, w: 200, h: 200 }, view), 1);
+  assert.equal(regionLuma(grid, { x: 220, y: 10, w: 150, h: 80 }, view), 0);
+  assert.ok(Math.abs(regionLuma(grid, { x: 0, y: 0, w: 400, h: 200 }, view) - 0.5) < 1e-9);
+  assert.equal(regionLuma(grid, { x: 500, y: 0, w: 50, h: 50 }, view), null, 'off screen: unknown');
+  assert.equal(regionLuma(null, { x: 0, y: 0, w: 50, h: 50 }, view), null, 'no picture measured');
+});
+
+test('index.html has the wallpaper widget; its script loads after widgets.js; layout has its default spot', () => {
+  const html = read('index.html');
+  assert.match(html, /<section class="win" data-win="wallpaper" id="w-wallpaper"/);
+  const tag = html.indexOf('<script src="js/wallpaper-widget.js"></script>');
+  assert.ok(tag > html.indexOf('<script src="js/widgets.js"></script>'), 'after widgets.js');
+  assert.ok(tag < html.indexOf('<script src="js/main.js"></script>'), 'before main.js');
+  assert.match(read('js', 'main.js'), /HUD\.wallpaperWidget\.start\(\);/);
 });

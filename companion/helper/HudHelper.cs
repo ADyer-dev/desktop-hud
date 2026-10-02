@@ -782,13 +782,14 @@ static partial class HudHelper
             if (!isDown) {
                 // Swallow the key-up of anything whose key-down we swallowed.
                 if (swallowedDown[vk]) { swallowedDown[vk] = false; return (IntPtr)1; }
-            } else if (!injected && (capture || vk == 0xC0)) { // idle typing elsewhere stays on the fast path
+            } else if (!injected && (capture || vk == 0xC0 || vk == 0x27)) { // idle typing elsewhere stays on the fast path
                 bool shift = Down(0x10), ctrl = Down(0x11), alt = Down(0x12);
                 bool win = Down(0x5B) || Down(0x5C);
-                // ctrl+` is the wallpaper's "focus next widget" chord. it is relayed even while
-                // nothing is captured (flagged hot) so a widget can be reached without a click;
-                // still desktop-only, so other apps keep their own ctrl+` binding.
-                bool hot = !capture && vk == 0xC0 && ctrl && !alt && !win;
+                // ctrl+` is the wallpaper's "focus next widget" chord and ctrl+alt+right its "next
+                // background picture" (wallpaper-widget.js). both are relayed even while nothing is
+                // captured (flagged hot) so they work without a click; still desktop-only, so
+                // other apps keep their own bindings.
+                bool hot = !capture && !win && ((vk == 0xC0 && ctrl && !alt) || (vk == 0x27 && ctrl && alt && !shift));
                 if ((capture || hot) && !IsPassThrough(vk, alt, win) && DesktopIsForeground()) {
                     swallowedDown[vk] = true;
                     string ch = Translate(vk, k.scanCode, shift);

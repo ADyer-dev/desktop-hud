@@ -26,8 +26,9 @@ HUD.settingsPanel = (function () {
     { group: 'Look' },
     // folder shuffle (backgrounds.js): a set folder wins over the theme, image and video. desktop
     // mode defaults it to companion/config.json backgrounds.folder
-    { key: 'background_folder', text: 'Background folder (shuffles its pictures, theme off)', type: 'textinput', value: '', placeholder: 'folder path, e.g. C:\\Users\\you\\Pictures\\backgrounds', recent: true },
-    { key: 'background_shuffle_minutes', text: 'Background shuffle (minutes)', type: 'slider', min: 1, max: 120, value: 15, unit: ' min' },
+    { key: 'background_folder', text: 'Background folder (shuffles its pictures, theme off)', type: 'textinput', value: '', placeholder: 'folder path, e.g. C:\\Users\\you\\Pictures\\backgrounds', recent: true, alsoInPanel: true },
+    // alsoInPanel: listed by the wallpaper widget's sheet (wallpaper-widget.js) and kept here as well
+    { key: 'background_shuffle_minutes', text: 'Background shuffle (minutes)', type: 'slider', min: 1, max: 120, value: 15, unit: ' min', alsoInPanel: true },
     { key: 'background_blur', text: 'Background blur', type: 'slider', min: 0, max: 40, value: 0, when: ['use_theme', false], unit: 'px', picture: true },
     { key: 'background_dim', text: 'Background dim', type: 'slider', min: 0, max: 90, value: 0, unit: '%' },
     { key: 'panel_opacity', text: 'Panel opacity', type: 'slider', min: 20, max: 100, value: 80, unit: '%' },
@@ -65,6 +66,7 @@ HUD.settingsPanel = (function () {
     { key: 'show_terminal', text: 'Widget: terminal', type: 'bool', value: true },
     { key: 'show_pulse', text: 'Widget: pulse', type: 'bool', value: true },
     { key: 'show_decide', text: 'Widget: waiting on you', type: 'bool', value: true },
+    { key: 'show_wallpaper', text: 'Widget: wallpaper', type: 'bool', value: true },
   ];
   const FIELDS = SCHEMA.filter((s) => s.key);
 
@@ -80,7 +82,7 @@ HUD.settingsPanel = (function () {
   const fileLabel = (v) => String(v || '').replace(/^file:\/+/, '');
 
   const rows = {};   // key -> { el, control, readout, resetBtn, field }
-  let panel, status, audioHint, audioTimer = null, editing = null, inputTarget = null;
+  let panel, status, audioHint, folderNote = null, audioTimer = null, editing = null, inputTarget = null;
 
   /**
    * Tells whether a row shows for the current props: its `when` holds, or it is a picture
@@ -94,6 +96,78 @@ HUD.settingsPanel = (function () {
    */
   function isVisible(field, p) {
     return !field.when || p[field.when[0]] === field.when[1] || (!!field.picture && HUD.backgrounds.hasFolder(p));
+  }
+
+  /**
+   * Tells whether a background folder overrides a row: the theme switch, the theme rows and the
+   * image and video rows do nothing while the folder shuffle owns the background (#20).
+   *
+   * @param {{key?: string, when?: [string, unknown], picture?: boolean}} field - the schema entry
+   * @param {Record<string, unknown>} p - the effective props (HUD.props)
+   * @returns {boolean} true when the row should be greyed out
+   * @example
+   * folderOverrides({ key: 'theme_motion', when: ['use_theme', true] }, { background_folder: 'C:/walls' }); // true
+   */
+  function folderOverrides(field, p) {
+    if (!field || !field.key || field.picture || !HUD.backgrounds.hasFolder(p)) return false;
+    return field.key === 'use_theme' || (!!field.when && field.when[0] === 'use_theme');
+  }
+
+  /**
+   * Gives the panel's wording for the program that shows the HUD: only Wallpaper Engine has a
+   * properties panel of its own to override (#20).
+   *
+   * @param {string} host - HUD.host: 'we', 'desktop' or 'browser'
+   * @returns {{note: string, reset: string, resetAll: string}} the note at the top (\u25CF marks
+   *   the override dot), the per-row reset title and the Reset all title
+   * @example
+   * panelText('desktop').reset; // 'Back to the default'
+   */
+  function panelText(host) {
+    if (host === 'we') {
+      return {
+        note: 'Changes apply at once and are saved in the companion. They override the Wallpaper Engine properties panel until you next change that property there; \u25CF marks an override, \u21BA drops it.',
+        reset: 'Back to Wallpaper Engine / default',
+        resetAll: 'Drop every override; Wallpaper Engine / project defaults apply again',
+      };
+    }
+    return {
+      note: 'Changes apply at once and are saved in the companion. \u25CF marks a changed setting, \u21BA puts it back to its default.',
+      reset: 'Back to the default',
+      resetAll: 'Put every setting back to its default',
+    };
+  }
+
+  // rows that can show an error under their box, and where the error comes from
+  const ERRORS = {
+    /**
+     * Reads why the background folder cannot be shuffled.
+     *
+     * @returns {string|null} the companion's reason, or null
+     */
+    background_folder: () => HUD.backgrounds.folderError(),
+  };
+
+  /**
+   * Shows or hides one row's error line.
+   *
+   * @param {HTMLElement} el - a .settings-error
+   * @returns {void}
+   */
+  function renderError(el) {
+    const fn = ERRORS[el.dataset.for];
+    const text = fn ? fn() : null;
+    el.textContent = text || '';
+    el.classList.toggle('hidden', !text);
+  }
+
+  /**
+   * Refreshes every error line on the page: the global panel's and any open widget sheet's.
+   *
+   * @returns {void}
+   */
+  function renderErrors() {
+    for (const el of document.querySelectorAll('.settings-error[data-for]')) renderError(el);
   }
 
   // ---------------------------------------------------------------- recent paths
@@ -282,7 +356,7 @@ HUD.settingsPanel = (function () {
    */
   function buildRow(field, map = rows, onEdit = undefined) {
     const { control, read, commit } = controlFor(field, onEdit);
-    const resetBtn = h('button', { class: 'settings-reset bar-btn icon', title: 'Back to Wallpaper Engine / default', onclick: () => HUD.settings.reset(field.key) }, '\u21BA');
+    const resetBtn = h('button', { class: 'settings-reset bar-btn icon', title: panelText(HUD.host).reset, onclick: () => HUD.settings.reset(field.key) }, '\u21BA');
     const extras = [];
     if (field.test) extras.push(h('button', { class: 'bar-btn settings-test', title: 'Fire one beat to preview the glitch at this strength', onclick: testGlitch }, 'Test'));
     // a widget's show toggle links to that widget's own settings sheet (widgets.js)
@@ -298,8 +372,10 @@ HUD.settingsPanel = (function () {
       h('span', { class: 'settings-control' }, control, ...extras),
       resetBtn);
     const recentEl = field.recent ? h('div', { class: 'settings-recent hidden', 'data-for': field.key }) : null;
-    map[field.key] = { el, read, resetBtn, field, commit, recentEl };
-    return recentEl ? [el, recentEl] : [el];
+    const errorEl = ERRORS[field.key] ? h('div', { class: 'settings-error hidden', 'data-for': field.key, role: 'alert' }) : null;
+    if (errorEl) renderError(errorEl);
+    map[field.key] = { el, read, resetBtn, field, commit, recentEl, inactive: false };
+    return [el, errorEl, recentEl].filter(Boolean);
   }
 
   /**
@@ -314,8 +390,17 @@ HUD.settingsPanel = (function () {
       r.read();
       r.el.classList.toggle('hidden', !isVisible(r.field, p));
       r.el.classList.toggle('overridden', r.field.key in o);
+      const off = folderOverrides(r.field, p);
+      if (off !== r.inactive) {
+        r.inactive = off;
+        r.el.classList.toggle('inactive', off);
+        r.el.title = off ? 'Off while a background folder is set' : '';
+        for (const c of r.el.querySelectorAll('input, button')) c.disabled = off;
+      }
       renderRecent(r);
     }
+    if (folderNote && map === rows) folderNote.classList.toggle('hidden', !HUD.backgrounds.hasFolder(p));
+    renderErrors();
   }
 
   /**
@@ -364,16 +449,22 @@ HUD.settingsPanel = (function () {
   // ---------------------------------------------------------------- panel
   function build() {
     const closeBtn = h('button', { class: 'bar-btn icon', title: 'Close (Esc)', onclick: close }, '\u2715');
-    const resetAll = h('button', { class: 'bar-btn', title: 'Drop every override; Wallpaper Engine / project defaults apply again', onclick: () => HUD.settings.resetAll() }, 'Reset all');
+    const words = panelText(HUD.host);
+    const resetAll = h('button', { class: 'bar-btn', title: words.resetAll, onclick: () => HUD.settings.resetAll() }, 'Reset all');
     const lockBtn = h('button', { class: 'bar-btn settings-lock' }, 'Set as lock screen');
     lockBtn.addEventListener('click', () => setLockScreen(lockBtn));
     status = h('div', { class: 'settings-status hidden' });
+    const [noteHead, noteTail] = words.note.split('\u25CF');
     const body = h('div', { class: 'win-body settings-body' },
-      h('p', { class: 'settings-note' }, 'Changes apply at once and are saved in the companion. They override the Wallpaper Engine properties panel until you next change that property there; ', h('span', { class: 'settings-mark' }, '\u25CF'), ' marks an override, \u21BA drops it.'));
+      h('p', { class: 'settings-note' }, noteHead, h('span', { class: 'settings-mark' }, '\u25CF'), noteTail));
     for (const s of SCHEMA) {
       if (s.group) body.append(h('h3', { class: 'settings-group' }, s.group));
-      else if (HUD.widgets && HUD.widgets.owner(s.key)) continue; // lives in that widget's sheet
-      else body.append(...buildRow(s));
+      else if (HUD.widgets && HUD.widgets.owner(s.key) && !s.alsoInPanel) continue; // lives in that widget's sheet
+      else {
+        // the theme rows grey out while a folder shuffles the background; one line says why
+        if (s.key === 'use_theme') body.append(folderNote = h('div', { class: 'settings-hint settings-folder-note hidden' }, 'A background folder is set, so the theme, the image and the video are off. Clear the folder (Look, or the wallpaper widget\u2019s settings) to use them.'));
+        body.append(...buildRow(s));
+      }
       // the glitch only fires on beats, so a wallpaper that never receives audio looks like a
       // slider that does nothing. the panel says why instead of leaving the user to guess: in we,
       // its per-wallpaper "Audio recording" box; in desktop mode (HudHost), audio.loopback in
@@ -495,7 +586,8 @@ HUD.settingsPanel = (function () {
       });
     }
     HUD.onProps(() => { if (!panel.classList.contains('hidden')) refresh(); });
+    HUD.backgrounds.onChange(renderErrors); // the folder error comes and goes with each listing
   }
 
-  return { start, open, close, toggle, SCHEMA, renderFields, audioHintKind, rememberPath, pathLabel, isVisible };
+  return { start, open, close, toggle, SCHEMA, renderFields, audioHintKind, rememberPath, pathLabel, isVisible, folderOverrides, panelText };
 })();
