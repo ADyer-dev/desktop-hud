@@ -80,25 +80,26 @@ Milk now-playing typography is the scene's own. Not recreated: iris movement.
 
 ### Calendar
 
-Google Calendar → Settings → your calendar → *Integrate calendar* → **Secret address in
-iCal format**. Put it in `companion/config.json`:
+Right-click the calendar → **Settings…** → **+ Add calendar**, then paste the calendar's secret
+ICS address and click **Add**. Each calendar has a name, a color (its events show it), an on/off
+switch, **Test** (downloads it once and counts its events) and **✕** (remove, with Undo). A
+saved address shows only as "set"; **Replace** pastes a new one. The status line shows
+"N calendars, last sync Xm ago", or the error.
 
-```json
-"calendar": { "icsUrls": ["https://calendar.google.com/calendar/ical/.../basic.ics"] }
-```
-
-List as many as you like – one entry per calendar. Where to find the link:
+The list lives in `companion/config.json` as `calendar.sources`. An older `calendar.icsUrls`
+list still works: the sheet shows its entries and moves them into `sources` on the first save.
+Where to find the link:
 
 - **Google** – one secret address per calendar (repeat for each calendar in the left sidebar).
 - **Outlook.com / Microsoft 365** – Settings → Calendar → *Shared calendars* → *Publish a
   calendar* → copy the **ICS** link.
 - **iCloud** – Calendar app → share icon next to the calendar → *Public Calendar* → copy the
   `webcal://` link (it is used as https).
-- **An exported file** – a full path such as `"C:\\Users\\you\\Documents\\work.ics"`. A file is
-  a snapshot: it only changes when you export again.
+- **An exported file** – edit `config.json` by hand: a source whose `url` is a full path such as
+  `"C:\\Users\\you\\Documents\\work.ics"`. A file is a snapshot: it only changes when you export again.
 
-The calendar section is applied **live**: save `config.json` and the widget updates within a
-couple of seconds – no companion restart, so terminal sessions are untouched. Links are
+The calendar section is applied **live**: a save in the sheet, or in `config.json`, updates the
+widget within a couple of seconds – no companion restart, so terminal sessions are untouched. Links are
 re-fetched every `refreshMinutes` (default 10). A meeting with a Google Meet link (Google's feed
 carries it) shows a **Meet** tag; click the row and the call opens in your default browser. The
 widget is otherwise read-only, and these links are

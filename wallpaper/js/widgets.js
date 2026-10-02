@@ -86,11 +86,12 @@ HUD.widgets = (function () {
    * Registers a widget, or adds to one: later calls merge over earlier ones and over BUILTIN.
    *
    * @param {string} name - the window's data-win (its element is #w-<name>)
-   * @param {{title?: string, icon?: string, settings?: Array<string|object>, render?: (el: HTMLElement) => void,
+   * @param {{title?: string, icon?: string, settings?: Array<string|object>, render?: (el: HTMLElement) => ((() => void)|void),
    *   status?: () => WidgetStatus, minimize?: (on: boolean) => void, minimized?: () => boolean, showKey?: string}} def -
    *   title: shown in the menu and the sheet; icon: svg path data (24 px grid, stroked) for the
    *   minimized button; settings: SCHEMA keys and/or hud-only schema entries for the sheet;
-   *   render: fills the sheet's own area each time it opens; status: the sheet's status line;
+   *   render: fills the sheet's own area each time it opens, and may return a cleanup that runs
+   *   when the sheet closes (save a typed name, drop listeners); status: the sheet's status line;
    *   minimize + minimized: a widget that collapses its own way (notifications); showKey: the
    *   setting that shows or hides it (default show_<name>)
    * @returns {WidgetDef} the merged definition
@@ -496,6 +497,8 @@ HUD.widgets = (function () {
 
   // ---------------------------------------------------------------- settings sheet
   let sheet, sheetTarget, sheetFor = null, sheetRows = null, sheetEditing = null, statusTimer = null;
+  /** @type {(() => void)|null} what the open sheet's render returned: runs once when the sheet closes */
+  let sheetCleanup = null;
 
   /**
    * Shows the open sheet's status line.
@@ -530,14 +533,24 @@ HUD.widgets = (function () {
     const custom = h('div', { class: 'sheet-custom' });
     const body = h('div', { class: 'win-body settings-body sheet-body' },
       h('div', { class: 'sheet-status', role: 'status' }, h('span', { class: 'sheet-dot', 'aria-hidden': 'true' }), h('span', { class: 'sheet-status-text' })),
-      ...(sheetRows ? sheetRows.nodes : [h('p', { class: 'settings-note' }, `${d.title} has no settings of its own yet.`)]),
+      ...(sheetRows ? sheetRows.nodes : d.render ? [] : [h('p', { class: 'settings-note' }, `${d.title} has no settings of its own yet.`)]),
       custom);
     const win = sheet.querySelector('.sheet-win');
     win.querySelector('.sheet-icon').replaceChildren(glyph(d.icon));
     win.querySelector('.win-title').textContent = d.title;
     win.querySelector('.sheet-body')?.remove();
     win.append(body);
-    if (d.render) { try { d.render(custom); } catch (e) { console.error(e); custom.replaceChildren(h('p', { class: 'settings-status error' }, 'This widget could not draw its settings; see the console.')); } }
+    // a text box the widget draws itself takes relayed keys (wallpaper engine) like the settings rows'
+    custom.addEventListener('focusin', /** @param {FocusEvent} e - the focus @returns {void} */ (e) => {
+      const t = e.target;
+      if (t instanceof HTMLTextAreaElement || (t instanceof HTMLInputElement && /^(text|password|url|search)$/.test(t.type))) sheetEditing = t;
+    });
+    if (d.render) {
+      try {
+        const cleanup = d.render(custom);
+        sheetCleanup = typeof cleanup === 'function' ? cleanup : null;
+      } catch (e) { console.error(e); custom.replaceChildren(h('p', { class: 'settings-status error' }, 'This widget could not draw its settings; see the console.')); }
+    }
     renderStatus();
     statusTimer = setInterval(renderStatus, 1000);
     sheet.classList.remove('hidden');
@@ -552,6 +565,7 @@ HUD.widgets = (function () {
   function closeSheet() {
     if (!sheet || sheet.classList.contains('hidden')) return;
     if (sheetRows) sheetRows.commit();
+    if (sheetCleanup) { const c = sheetCleanup; sheetCleanup = null; try { c(); } catch (e) { console.error(e); } }
     clearInterval(statusTimer);
     statusTimer = null;
     sheet.classList.add('hidden');

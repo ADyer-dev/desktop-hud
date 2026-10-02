@@ -42,10 +42,11 @@ HUD.toast = (function () {
    * Shows a toast.
    *
    * @param {string} text - the message, plain text
-   * @param {{kind?: 'info'|'error', reason?: string, undo?: () => void, ms?: number}} [opts] -
+   * @param {{kind?: 'info'|'error', reason?: string, undo?: () => void, done?: () => void, ms?: number}} [opts] -
    *   kind: error toasts are alerts and stay longer; reason: a second line, e.g. why something
-   *   failed; undo: adds an Undo button that runs it once; ms: how long it shows (default 5 s,
-   *   8 s with an undo, 9 s for an error)
+   *   failed; undo: adds an Undo button that runs it once; done: runs once when the toast leaves
+   *   without its Undo (timed out, dismissed or pushed out), e.g. to carry out a deferred delete;
+   *   ms: how long it shows (default 5 s, 8 s with an undo, 9 s for an error)
    * @returns {{close: () => void}} a handle to dismiss it early
    * @example
    * HUD.toast('Calendar hidden', { undo: () => HUD.settings.set('show_calendar', true) });
@@ -53,8 +54,10 @@ HUD.toast = (function () {
   function toast(text, opts = {}) {
     const kind = opts.kind === 'error' ? 'error' : 'info';
     const undo = typeof opts.undo === 'function' ? opts.undo : null;
+    const done = typeof opts.done === 'function' ? opts.done : null;
     const ms = Number(opts.ms) > 0 ? Number(opts.ms) : undo ? 8000 : kind === 'error' ? 9000 : 5000;
     let timer = null;
+    let undoing = false;
     /** @type {{el: HTMLElement, undo: (() => void)|null, close: () => void, runUndo: () => void}} */
     const t = { el: null, undo, close, runUndo };
 
@@ -70,6 +73,7 @@ HUD.toast = (function () {
       live.splice(i, 1);
       t.el.remove();
       if (!live.length && HUD.input.active() === target) HUD.input.blur();
+      if (done && !undoing) { try { done(); } catch (e) { console.error(e); } }
     }
 
     /**
@@ -78,6 +82,7 @@ HUD.toast = (function () {
      * @returns {void}
      */
     function runUndo() {
+      undoing = true;
       close();
       try { undo(); } catch (e) { console.error(e); }
     }

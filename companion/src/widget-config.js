@@ -12,9 +12,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { effectiveSources, maskSources, checkSources } from './calendar-sources.js';
 
 /**
- * @typedef {{type: 'string'|'strings'|'urls'|'number'|'bool'|'map', secret?: boolean, min?: number, max?: number}} FieldSpec
+ * @typedef {{type: 'string'|'strings'|'urls'|'number'|'bool'|'map'|'custom', secret?: boolean, min?: number, max?: number,
+ *   mask?: (v: unknown) => unknown, check?: (v: unknown, current: unknown) => unknown,
+ *   derive?: (section: Record<string, unknown>) => unknown, also?: Record<string, unknown>}} FieldSpec
+ *   A 'custom' field brings its own rules: mask (what a page sees; for a field that holds secrets
+ *   inside it), check (validates a new value against the stored one; throws an Error whose message
+ *   names the field, never a value), derive (its value while config.json has none, from the raw
+ *   section) and also (fields written along with it when the patch does not set them)
  * @typedef {Record<string, FieldSpec>} SectionSpec
  */
 
@@ -28,8 +35,15 @@ import crypto from 'node:crypto';
  */
 export const SECTIONS = {
   calendar: {
-    icsUrls: { type: 'urls', secret: true }, // google's "secret address in ical format"
+    icsUrls: { type: 'urls', secret: true }, // google's "secret address in ical format" (before sources)
     refreshMinutes: { type: 'number', min: 1, max: 1440 },
+    // the sheet's calendar list (calendar-sources.js): each source's address is a secret. until
+    // the first save it reads as the migrated icsUrls; that save empties icsUrls
+    sources: {
+      type: 'custom', secret: true, mask: maskSources, check: checkSources,
+      derive: /** @param {Record<string, unknown>} section - the raw calendar section @returns {unknown} the migrated list */ (section) => effectiveSources(section),
+      also: { icsUrls: [] },
+    },
   },
   github: {
     token: { type: 'string', secret: true },
@@ -89,7 +103,10 @@ function hasValue(v) {
  */
 export function maskSection(spec, values) {
   const out = {};
-  for (const [k, f] of Object.entries(spec)) out[k] = f.secret ? { set: hasValue(values[k]) } : values[k];
+  for (const [k, f] of Object.entries(spec)) {
+    if (f.mask) { if (values[k] !== undefined) out[k] = f.mask(values[k]); continue; }
+    out[k] = f.secret ? { set: hasValue(values[k]) } : values[k];
+  }
   return out;
 }
 
@@ -155,8 +172,18 @@ export function applyPatch(spec, current, patch) {
   for (const [k, v] of Object.entries(patch)) {
     if (!Object.hasOwn(spec, k)) throw new WidgetConfigError(400, `${k} is not a field of this section; known: ${Object.keys(spec).join(', ')}`);
     const f = spec[k];
+    if (f.check) {
+      try { values[k] = f.check(v, isObj(current) ? current[k] : undefined); } catch (e) {
+        throw new WidgetConfigError(400, e instanceof Error ? e.message : `${k} is not valid`);
+      }
+      continue;
+    }
     if (f.secret && isObj(v) && 'set' in v) continue; // the masked echo of a GET: keep what is stored
     values[k] = checkField(k, f, v);
+  }
+  for (const k of Object.keys(values)) {
+    const also = spec[k].also;
+    if (also) for (const [ak, av] of Object.entries(also)) if (!Object.hasOwn(patch, ak)) values[ak] = av;
   }
   return { values, changed: Object.keys(values) };
 }
@@ -196,8 +223,9 @@ export function readSection(file, name, spec, defaults) {
   const fromFile = readConfigFile(file)[name];
   const fromDefaults = isObj(defaults) ? defaults[name] : undefined;
   const out = {};
-  for (const k of Object.keys(spec)) {
-    if (isObj(fromFile) && Object.hasOwn(fromFile, k)) out[k] = fromFile[k];
+  for (const [k, f] of Object.entries(spec)) {
+    if (isObj(fromFile) && Object.hasOwn(fromFile, k)) out[k] = f.derive ? f.derive(fromFile) : fromFile[k];
+    else if (f.derive) out[k] = f.derive(isObj(fromFile) ? fromFile : {});
     else if (isObj(fromDefaults) && Object.hasOwn(fromDefaults, k)) out[k] = fromDefaults[k];
   }
   return out;

@@ -81,7 +81,9 @@ test('applyPatch: unknown fields and bad values are a 400 that names the field, 
 
 test('readSection: config values over the defaults, only the fields the section declares', () => {
   const v = readSection(file, 'calendar', SECTIONS.calendar, DEFAULTS);
-  assert.deepEqual(v, { icsUrls: [ICS], refreshMinutes: 10 });
+  assert.deepEqual(v.icsUrls, [ICS]);
+  assert.equal(v.refreshMinutes, 10);
+  assert.deepEqual(v.sources.map((s) => s.url), [ICS], 'sources derive from icsUrls until a list is saved');
 });
 
 test('writeSection: writes through a temp file, keeps every other key, leaves no temp file', () => {
@@ -161,7 +163,8 @@ test('route: GET masks the secrets and never sends them', async () => {
     assert.ok(!r.text.includes('SECRET'), `${section} leaked a secret: ${r.text}`);
   }
   const cal = JSON.parse((await call('/widget-config/calendar?token=tok')).text);
-  assert.deepEqual(cal, { section: 'calendar', values: { icsUrls: { set: true }, refreshMinutes: 10 } });
+  assert.deepEqual(cal.values.icsUrls, { set: true });
+  assert.equal(cal.values.refreshMinutes, 10);
   const gh = JSON.parse((await call('/widget-config/github?token=tok')).text);
   assert.deepEqual(gh.values.token, { set: true });
   assert.deepEqual(gh.values.repos, ['me/a']);
@@ -176,7 +179,8 @@ test('route: an unknown section is 404, the companion token is not a section', a
 test('route: a PUT without the secret field keeps the stored secret', async () => {
   const r = await put('calendar', { refreshMinutes: 25 });
   assert.equal(r.status, 200);
-  assert.deepEqual(JSON.parse(r.text).values, { icsUrls: { set: true }, refreshMinutes: 25 });
+  assert.deepEqual(JSON.parse(r.text).values.icsUrls, { set: true });
+  assert.equal(JSON.parse(r.text).values.refreshMinutes, 25);
   assert.deepEqual(disk().calendar.icsUrls, [ICS]);
   const g = await put('github', { repos: ['me/b'] });
   assert.equal(g.status, 200);
@@ -208,6 +212,47 @@ test('route: a body that is not json is 400, a wrong content type is 415, a huge
   assert.equal((await call('/widget-config/calendar?token=tok', { method: 'PUT', headers: { 'content-type': 'text/plain' }, body: '{}' })).status, 415);
   const huge = JSON.stringify({ refreshMinutes: 5, pad: 'x'.repeat(100 * 1024) });
   assert.equal((await call('/widget-config/calendar?token=tok', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: huge })).status, 413);
+});
+
+// ---------------------------------------------------------------- calendar sources (issue #13)
+
+test('calendar sources: a GET before any save migrates the old icsUrls, addresses masked', async () => {
+  const r = await call('/widget-config/calendar?token=tok');
+  assert.equal(r.status, 200);
+  assert.ok(!r.text.includes('SECRET'), r.text);
+  const { sources } = JSON.parse(r.text).values;
+  assert.deepEqual(sources, [{ id: 'cal-1', name: 'Google Calendar', color: sources[0].color, enabled: true, url: { set: true } }]);
+  assert.match(sources[0].color, /^#[0-9a-f]{6}$/i);
+});
+
+test('calendar sources: the first save keeps the migrated address, stores sources and empties icsUrls', async () => {
+  const r = await put('calendar', { sources: [{ id: 'cal-1', name: 'Personal', color: '#123456', enabled: true, url: { set: true } }] });
+  assert.equal(r.status, 200);
+  assert.ok(!r.text.includes('SECRET'), r.text);
+  const d = disk().calendar;
+  assert.deepEqual(d.sources, [{ id: 'cal-1', name: 'Personal', color: '#123456', enabled: true, url: ICS }]);
+  assert.deepEqual(d.icsUrls, [], 'the old list is emptied once its addresses live in sources');
+  assert.deepEqual(changes.at(-1), ['calendar', ['sources', 'icsUrls']]);
+});
+
+test('calendar sources: a new address is stored, the reply and the log only say it is set', async () => {
+  const fresh = 'webcal://p42-caldav.icloud.com/published/2/NEWSECRET';
+  const r = await put('calendar', { sources: [{ id: 'cal-1', url: { set: true } }, { name: '', color: '#abcdef', enabled: true, url: fresh }] });
+  assert.equal(r.status, 200);
+  assert.ok(!r.text.includes('SECRET'), r.text);
+  const { sources } = JSON.parse(r.text).values;
+  assert.equal(sources.length, 2);
+  assert.equal(sources[1].name, 'iCloud');
+  assert.deepEqual(sources[1].url, { set: true });
+  assert.deepEqual(disk().calendar.sources.map((s) => s.url), [ICS, fresh]);
+  assert.ok(!logs.join('\n').includes('SECRET'));
+});
+
+test('calendar sources: a source without an address is a 400 naming the entry; nothing is written', async () => {
+  const r = await put('calendar', { sources: [{ id: 'brand-new', name: 'x', url: { set: true } }] });
+  assert.equal(r.status, 400);
+  assert.match(JSON.parse(r.text).error, /sources\[0\]\.url/);
+  assert.deepEqual(disk().calendar, { icsUrls: [ICS] });
 });
 
 test('route: other methods are 405', async () => {

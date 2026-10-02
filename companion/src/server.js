@@ -148,7 +148,8 @@ function snapshot() {
     art: helper.art,
     notifs: notifs.items,
     events: calendar.events,
-    calendarConfigured: cfg.calendar.icsUrls.length > 0,
+    calendarConfigured: calendar.configured,
+    calendarStatus: calendar.status(), // the calendar sheet's status line (sources, last sync, errors)
     desktopForeground: helper.desktopForeground,
     pulse: pulse.view(), // { online, skew, snapshot } for the pulse panel
     decide: decide.view(), // { online, count, items } for the waiting-on-you panel
@@ -287,6 +288,9 @@ wss.on('connection', (ws) => {
       case 'notif.open': send(ws, { t: 'notif.opened', reqId: m.reqId, ok: await notifs.open(m.id) }); break;
       // calendar: a click on a meeting opens its google meet. the widget sends only the event id
       case 'cal.open': send(ws, { t: 'cal.opened', reqId: m.reqId, ok: calendar.open(m.id) }); break;
+      // calendar sheet's Test button: reads a saved source (by id) or a typed address once and
+      // answers with its event count or a plain reason. the address is never logged or echoed
+      case 'cal.test': send(ws, { t: 'cal.tested', reqId: m.reqId, ...(await calendar.test({ id: m.id, url: m.url })) }); break;
       // github: every reply carries reqId; failures go back as text for the widget to show
       case 'gh.repos':
         try { send(ws, { t: 'gh.repos', reqId: m.reqId, repos: await github.repos(!!m.refresh) }); }
@@ -417,13 +421,15 @@ fs.watchFile(path.join(ROOT, 'config.json'), { interval: 2000 }, () => {
     const next = all.calendar;
     if (!calendar.reconfigure(next)) return;
     cfg.calendar = next;
-    log(`calendar: config reloaded (${next.icsUrls.length} source(s))`);
-    broadcast({ t: 'calendar.configured', on: next.icsUrls.length > 0 });
+    log(`calendar: config reloaded (${calendar.sources.length} source(s))`);
+    broadcast({ t: 'calendar.configured', on: calendar.configured });
+    broadcast({ t: 'calendar.status', status: calendar.status() });
   } catch (e) { log(`config reload: ${e.message}`); }
 });
 notifs.on('changed', (items) => broadcast({ t: 'notifs', items }));
 llm.on('status', (s) => broadcast({ t: 'llm.status', ...s }));
 calendar.on('changed', (events) => broadcast({ t: 'events', events }));
+calendar.on('status', /** @param {import('./calendar.js').CalendarStatus} status - the new status @returns {void} */ (status) => broadcast({ t: 'calendar.status', status }));
 // label last: the view's fields can never override the message type
 pulse.on('changed', /** @param {import('./pulse.js').PulseView} v - the new view @returns {void} */ (v) => broadcast({ ...v, t: 'pulse' }));
 decide.on('changed', /** @param {import('./decide.js').DecideView} v - the new view @returns {void} */ (v) => broadcast({ ...v, t: 'decide' }));
