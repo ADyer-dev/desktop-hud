@@ -27,6 +27,24 @@ const WALLPAPER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const TOKEN = 'harness';
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// push() follows each message with this marker; the page hook below records its number after the
+// page's own onmessage handler has run, so push() can wait for the page instead of guessing a delay
+const SYNC_TYPE = 'harness.sync';
+const SYNC_HOOK = `(() => {
+  window.__hudSync = 0;
+  const Native = window.WebSocket;
+  window.WebSocket = class extends Native {
+    set onmessage(fn) {
+      super.onmessage = (e) => {
+        fn.call(this, e);
+        let m = null;
+        try { m = JSON.parse(e.data); } catch { return; }
+        if (m && m.t === '${SYNC_TYPE}') window.__hudSync = m.n;
+      };
+    }
+    get onmessage() { return super.onmessage; }
+  };
+})();`;
 
 // the first browser found wins; a missing one fails loudly rather than skipping tests silently
 function browserPath() {
@@ -84,6 +102,7 @@ async function cdpClient(url, onEvent) {
 export async function open({ state = {}, handlers = {}, viewport = { width: 1920, height: 1080 }, query = '', routes = {} } = {}) {
   const sent = []; // every message the page sent to the companion, in order
   const sockets = new Set();
+  let syncSeq = 0;
 
   // one http server: the wallpaper's files, a generated config.js, and the fake companion socket
   const server = http.createServer((req, res) => {
@@ -178,6 +197,7 @@ export async function open({ state = {}, handlers = {}, viewport = { width: 1920
 
   try {
     await cdp.send('Page.enable');
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: SYNC_HOOK });
     await cdp.send('Page.navigate', { url: `${base}/index.html${query}` });
     // connected flips inside the handler that emits the first state, so once it reads true every
     // widget has rendered from that state. the server's send isn't enough: the page only reads
@@ -189,7 +209,19 @@ export async function open({ state = {}, handlers = {}, viewport = { width: 1920
   const hud = {
     base, sent, errors, evaluate, waitFor,
     // sends a message to the page as the companion would (broadcasts, relayed keys)
-    push(msg) { for (const ws of sockets) ws.send(JSON.stringify(msg)); return sleep(30); },
+    /**
+     * Sends a message to the page as the companion would, then waits until the page acknowledges it.
+     *
+     * @param {Record<string, unknown>} msg - the message, with its `t` type
+     * @returns {Promise<void>} resolves once the page's socket handler has run for this message
+     * @remarks a sync marker follows the message on the same ordered socket; the page hook records
+     * it only after the page's own handler returned, so every widget has rendered the message.
+     */
+    async push(msg) {
+      const n = ++syncSeq;
+      for (const ws of sockets) { ws.send(JSON.stringify(msg)); ws.send(JSON.stringify({ t: SYNC_TYPE, n })); }
+      await waitFor((want) => window.__hudSync >= want, { args: [n] });
+    },
     /**
      * Drops the page's companion socket the way a companion restart would; the page reconnects by itself.
      *
