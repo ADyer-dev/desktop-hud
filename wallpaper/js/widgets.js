@@ -549,6 +549,10 @@ HUD.widgets = (function () {
     sheet.dataset.widget = name;
     sheetRows = d.settings.length ? HUD.settingsPanel.renderFields(d.settings, { onEdit: /** @param {HTMLInputElement} t - the text box relayed keys now edit @returns {void} */ (t) => { sheetEditing = t; } }) : null;
     const custom = h('div', { class: 'sheet-custom' });
+    // a text box the widget draws itself takes relayed keys too (wallpaper engine), like the rows above
+    custom.addEventListener('focusin', /** @param {FocusEvent} e - the focus @returns {void} */ (e) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) sheetEditing = e.target;
+    });
     const body = h('div', { class: 'win-body settings-body sheet-body' },
       h('div', { class: 'sheet-status', role: 'status' }, h('span', { class: 'sheet-dot', 'aria-hidden': 'true' }), h('span', { class: 'sheet-status-text' })),
       ...(sheetRows ? sheetRows.nodes : d.render ? [] : [h('p', { class: 'settings-note' }, `${d.title} has no settings of its own yet.`)]),
@@ -623,7 +627,9 @@ HUD.widgets = (function () {
       onBlur: /** @returns {void} saves a typed path box when the keyboard leaves */ () => { if (sheetRows) sheetRows.commit(); sheetEditing = null; },
       onKey: /** @param {{vk: number}} k - a relayed key @returns {void} */ (k) => {
         if (k.vk === 27) { closeSheet(); return; }
-        if (sheetEditing) HUD.input.editText(sheetEditing, k, { onEscape: closeSheet });
+        // a relayed Enter reaches the box as a 'sheet-enter' event, so a widget's own box can act on it
+        const el = sheetEditing;
+        if (el) HUD.input.editText(el, k, { onEscape: closeSheet, onEnter: /** @returns {void} */ () => el.dispatchEvent(new CustomEvent('sheet-enter', { bubbles: true })) });
       },
     });
     document.body.append(menu, sheet);

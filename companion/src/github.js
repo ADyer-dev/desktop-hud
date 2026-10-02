@@ -39,25 +39,115 @@ const cleanText = (text) => String(text ?? '')
   .trim();
 const truncate = (text, max) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 
+/**
+ * @typedef {{remaining: number, limit: number, reset: number}} RateLimit - reset is epoch seconds
+ * @typedef {{configured: boolean, ok: boolean, login: string|null, kind: 'classic'|'fine-grained'|null,
+ *   scopes: string[]|null, rate: RateLimit|null, repos: number|null, allowlist: boolean, problem: string}} GitHubCheck
+ */
+
+/**
+ * Reads github's rate limit headers.
+ *
+ * @param {Headers} headers - the response headers
+ * @returns {RateLimit|null} null when github sent none
+ */
+function rateOf(headers) {
+  const n = (k) => Number.parseInt(headers.get(k) ?? '', 10);
+  const rate = { remaining: n('x-ratelimit-remaining'), limit: n('x-ratelimit-limit'), reset: n('x-ratelimit-reset') };
+  return Object.values(rate).every(Number.isFinite) ? rate : null;
+}
+
 export class GitHub {
+  /**
+   * Creates the companion's github client.
+   *
+   * @param {{token?: string, repos?: string[], labels?: string[]}} cfg - config.json github section
+   * @param {(msg: string) => void} log - companion log; never given the token
+   */
   constructor(cfg, log) {
     this.log = log;
-    // config first; the env var keeps the pat out of config.json for anyone who prefers that
-    this.token = String(cfg.token || process.env.HUD_GITHUB_TOKEN || '').trim();
-    this.allowlist = (cfg.repos || []).filter((r) => validRepo(r) || (log(`github: ignoring bad repo "${r}"`), false));
-    this.baseLabels = (cfg.labels || []).filter((l) => typeof l === 'string' && l);
-    this.cache = null;           // { at, repos }
-    this.labelCache = new Map(); // repo -> { at, labels }
     this.recent = [];  // timestamps of recent creates, for the rate limit
     this.inflight = false;
+    this.reconfigure(cfg);
+  }
+
+  /**
+   * Takes a (re)read github section: token, repo allowlist and default labels. Caches are dropped
+   * when anything changed, so a replaced token never answers from the old token's repo list.
+   *
+   * @param {{token?: string, repos?: string[], labels?: string[]}} cfg - config.json github section
+   * @returns {boolean} true when the token, the allowlist or the labels changed
+   * @example
+   * if (github.reconfigure(loadConfig().github)) log('github: config reloaded');
+   */
+  reconfigure(cfg) {
+    // config first; the env var keeps the pat out of config.json for anyone who prefers that
+    const token = String(cfg.token || process.env.HUD_GITHUB_TOKEN || '').trim();
+    const allowlist = (Array.isArray(cfg.repos) ? cfg.repos : []).filter((r) => validRepo(r) || (this.log(`github: ignoring bad repo "${String(r).slice(0, 120)}"`), false));
+    const baseLabels = (Array.isArray(cfg.labels) ? cfg.labels : []).filter((l) => typeof l === 'string' && l);
+    const same = this.token === token && JSON.stringify(this.allowlist) === JSON.stringify(allowlist) && JSON.stringify(this.baseLabels) === JSON.stringify(baseLabels);
+    if (same) return false;
+    this.token = token;
+    this.allowlist = allowlist;
+    this.baseLabels = baseLabels;
+    this.cache = null;           // { at, repos }
+    this.labelCache = new Map(); // repo -> { at, labels }
+    return true;
   }
 
   get configured() { return this.token.length > 0; }
 
-  async #api(method, route, body) {
+  /**
+   * Checks the stored token against github for the todo widget's settings sheet: who it belongs
+   * to, its scopes (classic tokens only; github lists none for fine-grained ones), the rate limit
+   * left and how many repos the issues tab may file into.
+   *
+   * @returns {Promise<GitHubCheck>} the result; `problem` is plain words for the widget, empty when ok
+   * @remarks Never throws and never puts the token in the result. One GET /user, plus the repo
+   *   list when there is no allowlist (cached 10 minutes like the picker's).
+   * @example
+   * const c = await github.check(); // { ok: true, login: 'octo', repos: 12, ... }
+   */
+  async check() {
+    const out = { configured: this.configured, ok: false, login: null, kind: null, scopes: null, rate: null, repos: null, allowlist: this.allowlist.length > 0, problem: '' };
+    if (!this.configured) return { ...out, problem: 'No GitHub token: paste one under Replace token.' };
     let res;
+    try { res = await this.#request('GET', '/user'); } catch (e) {
+      return { ...out, problem: `Could not reach GitHub (${e.message.replace(/^github request failed: /, '')}): check the internet connection.` };
+    }
+    out.rate = rateOf(res.headers);
+    if (res.status === 401) return { ...out, problem: 'GitHub rejected the token (wrong, expired or revoked): replace it.' };
+    if ((res.status === 403 || res.status === 429) && out.rate && out.rate.remaining === 0) {
+      const min = Math.max(1, Math.ceil((out.rate.reset * 1000 - Date.now()) / 60000));
+      return { ...out, problem: `GitHub rate limit used up: it comes back in ${min} min.` };
+    }
+    if (!res.ok) return { ...out, problem: `GitHub answered ${res.status}: try Test connection again in a minute.` };
+    const user = await res.json().catch(() => ({}));
+    out.login = typeof user.login === 'string' ? user.login.slice(0, 100) : null;
+    const scopes = res.headers.get('x-oauth-scopes');
+    out.kind = scopes === null ? 'fine-grained' : 'classic';
+    out.scopes = scopes === null ? null : scopes.split(',').map((s) => s.trim()).filter(Boolean);
+    if (out.scopes && !out.scopes.some((s) => s === 'repo' || s === 'public_repo')) {
+      return { ...out, problem: `Signed in as ${out.login}, but the token has no repo scope, so it cannot file issues: make one with the repo scope.` };
+    }
+    try { out.repos = (await this.repos(false)).length; } catch (e) {
+      return { ...out, problem: `Signed in as ${out.login}, but the repo list failed: ${e.message}` };
+    }
+    return { ...out, ok: true };
+  }
+
+  /**
+   * Sends one request to the github api with the stored token.
+   *
+   * @param {string} method - http method
+   * @param {string} route - path under https://api.github.com
+   * @param {unknown} [body] - json body
+   * @returns {Promise<Response>} the response, whatever its status
+   * @throws {GitHubError} status 0 on a network failure or timeout
+   */
+  async #request(method, route, body) {
     try {
-      res = await fetch(API + route, {
+      return await fetch(API + route, {
         method,
         headers: {
           authorization: `Bearer ${this.token}`,
@@ -72,6 +162,19 @@ export class GitHub {
     } catch (err) {
       throw new GitHubError(0, `github request failed: ${err?.message || 'unknown'}`);
     }
+  }
+
+  /**
+   * Sends one request and reads its json body.
+   *
+   * @param {string} method - http method
+   * @param {string} route - path under https://api.github.com
+   * @param {unknown} [body] - json body
+   * @returns {Promise<unknown>} the parsed body (github's own json; callers pick the fields they need)
+   * @throws {GitHubError} with github's status for a non-2xx answer, 0 for a network failure
+   */
+  async #api(method, route, body) {
+    const res = await this.#request(method, route, body);
     if (!res.ok) {
       // error bodies are small json; cap anyway so logs stay bounded. never log the token.
       const detail = (await res.text().catch(() => '')).slice(0, 300);
