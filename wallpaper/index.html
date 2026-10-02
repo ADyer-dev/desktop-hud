@@ -92,13 +92,14 @@
         <!-- a one-row textarea (not an input) so long tasks wrap and the box grows; enter still adds -->
         <textarea id="todo-input" class="hud-input autogrow todo-add" rows="1" data-single placeholder="Add a task…" autocomplete="off" spellcheck="false"></textarea>
         <ul class="todo-list" id="todo-list"></ul>
+        <div class="todo-keys" id="todo-keys">&darr; picks a task: Space checks, F2 edits, Del deletes, + adds a subtask</div>
       </div>
       <div class="win-body tab-body hidden" data-body="notes">
         <div class="notes-grid" id="notes-grid"></div>
       </div>
       <!-- data-wheel: the wheel scrolls the tab from anywhere over the widget (windows.js) -->
       <div class="win-body tab-body hidden" data-body="issues" data-wheel>
-        <div class="gh-setup empty hidden" id="gh-setup">No GitHub token yet. Add <code>"github": { "token": "…" }</code> (fine-grained PAT with access to your repos, Issues: read and write) to <code>companion/config.json</code> and restart the companion.</div>
+        <div class="gh-setup empty hidden" id="gh-setup">No GitHub token yet. Right-click this widget, choose Settings&hellip; and paste one under Replace token (a fine-grained token with access to your repos, Issues: read and write).</div>
         <div class="gh-form" id="gh-form">
           <!-- capture box: one sentence in, the local model fills the form below (hidden while the model is off) -->
           <div class="gh-capture hidden" id="gh-capture">
@@ -121,6 +122,7 @@
             <textarea id="gh-body" class="hud-input gh-body" placeholder="Description (markdown)" spellcheck="false"></textarea>
             <div class="gh-card-foot">Ctrl+Enter files<span class="spacer"></span><button type="button" class="gh-card-btn no-drag hidden" id="gh-done" title="Back to the card (Ctrl+E)">Done</button></div>
           </div>
+          <div class="gh-voice-hint hidden" id="gh-voice-hint"></div>
           <div class="gh-status" id="gh-status"></div>
         </div>
         <ul class="gh-recent" id="gh-recent"></ul>
@@ -230,6 +232,7 @@
   <script src="js/media.js"></script>
   <script src="js/issues.js"></script>
   <script src="js/todo.js"></script>
+  <script src="js/todo-settings.js"></script>
   <script src="js/notifications.js"></script>
   <script src="js/pulse.js"></script>
   <script src="js/decide.js"></script>

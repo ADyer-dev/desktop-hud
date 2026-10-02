@@ -41,6 +41,7 @@ HUD.issues = (function () {
   // over it when drafting (issue #39)
   let state = { repo: '', repoPicked: false, labels: [], title: '', body: '', note: '', kind: '', priority: '', recent: [] };
   let configured = true;
+  let voiceChord = '';    // push-to-talk chord from config.json voice.chord; '' while voice notes are off
   let llm = { status: 'off', reason: '' }; // drafting model, as reported by the companion
   let loading = false, loadingLabels = false, sending = false, drafting = false, enriching = false;
   let editOpen = false;   // fields shown instead of the card (only meaningful with the model on)
@@ -530,8 +531,39 @@ HUD.issues = (function () {
     if (el && el.id === 'gh-repo') el.select();
   }
 
-  // repos load lazily, the first time the tab is actually looked at: no github call at startup
+  /**
+   * Writes a config chord the way a key cap reads: 'ctrl+alt+v' becomes 'Ctrl+Alt+V'.
+   *
+   * @param {string} chord - config.json voice.chord
+   * @returns {string} the label
+   * @example
+   * chordLabel('ctrl+shift+f13'); // 'Ctrl+Shift+F13'
+   */
+  function chordLabel(chord) {
+    const NAMES = { ctrl: 'Ctrl', control: 'Ctrl', alt: 'Alt', shift: 'Shift', space: 'Space', pause: 'Pause', scrolllock: 'Scroll Lock' };
+    return chord.split('+').map((p) => p.trim().toLowerCase()).filter(Boolean)
+      .map((p) => NAMES[p] || (p.length <= 3 ? p.toUpperCase() : p[0].toUpperCase() + p.slice(1))).join('+');
+  }
+
+  /**
+   * Names the voice-note key under the capture box (issue #17); hidden while voice notes are off.
+   *
+   * @returns {void}
+   */
+  function renderVoiceHint() {
+    const el = $('#gh-voice-hint');
+    el.classList.toggle('hidden', !configured || !voiceChord);
+    el.textContent = voiceChord ? `Voice note: hold ${chordLabel(voiceChord)} and speak, release to transcribe.` : '';
+  }
+
+  /**
+   * Shows the tab: setup help or the form. Repos load lazily, the first time the tab is
+   * actually looked at: no github call at startup.
+   *
+   * @returns {void}
+   */
   function onShow() {
+    renderVoiceHint();
     $('#gh-setup').classList.toggle('hidden', configured);
     $('#gh-form').classList.toggle('hidden', !configured);
     $('#gh-submit').disabled = !configured || sending;
@@ -590,6 +622,7 @@ HUD.issues = (function () {
 
     HUD.on('state', (m) => {
       configured = m.githubConfigured !== false;
+      voiceChord = typeof m.voiceChord === 'string' ? m.voiceChord : '';
       llm = { status: m.llm || 'off', reason: m.llmReason || '' };
       // keep what is being typed if the companion merely reconnected
       const typing = title.value || body.value || note.value;
@@ -601,6 +634,13 @@ HUD.issues = (function () {
       pruneResolved(true);
     });
     HUD.on('llm.status', (m) => { llm = { status: m.status || 'off', reason: m.reason || '' }; renderLlm(); });
+    // the token or the repo list changed in config.json (the settings sheet, or a hand edit):
+    // the lists the old token fetched are dropped and the tab shows the form or the setup help
+    HUD.on('gh.configured', /** @param {{on: boolean}} m - whether a token is set now @returns {void} */ (m) => {
+      configured = !!m.on;
+      repos = null; labels = null; labelsFor = '';
+      onShow();
+    });
     // each tool call of a running exploration, for the status line ("read_file src/…")
     HUD.on('llm.enrich.progress', (m) => {
       if (!enriching || !state.repo) return;

@@ -343,6 +343,25 @@ body.layout-locked .term-hints { cursor: default; }
 /* the inline "add a subtask" box, one per open task at a time */
 .todo-add-row { padding: .15em .15em .35em .65em; }
 .todo-add-row .hud-input { padding: .4em .65em; font-size: .95em; }
+/* keyboard on the list (todo.js select): the selected row, its buttons shown, and the edit-in-place box */
+.todo-row:focus { outline: none; }
+.todo-item.sel > .todo-row { background: rgb(var(--accent-rgb) / .12); box-shadow: inset 2px 0 0 rgb(var(--accent-rgb) / .8); border-radius: var(--r-xs); }
+.todo-item.sel > .todo-row .todo-sub, .todo-item.sel > .todo-row .todo-del { opacity: 1; }
+.todo-row .todo-edit { flex: 1; padding: .15em .45em; margin: -.2em 0; }
+/* the list keys, named while the widget has the keyboard on the todo tab */
+.todo-keys { display: none; margin-top: .4em; font-size: .78em; color: var(--text-faint); }
+#w-todo.hud-focused .todo-keys { display: block; }
+/* issues tab: the voice-note key under the capture box (issues.js renderVoiceHint) */
+.gh-voice-hint { font-size: .8em; color: var(--text-faint); }
+/* todo widget sheet (todo-settings.js): connections, token, repo and label lists */
+.todo-conn .settings-row { align-items: flex-start; }
+.todo-conn-val { font-size: .88em; color: var(--text); word-break: break-word; }
+.todo-cfg-row { display: flex; align-items: center; gap: .6em; margin: .45em 0; }
+.todo-cfg-row .settings-text { flex: 1; min-width: 0; }
+.todo-cfg-list { display: flex; flex-wrap: wrap; gap: .4em; margin: .5em 0 .2em; }
+.todo-cfg-list li { display: inline-flex; align-items: center; gap: .3em; padding: .15em .2em .15em .65em; border: 1px solid var(--line); border-radius: var(--r-ctl); font-size: .85em; }
+.todo-cfg-del { font-size: .85em; color: var(--text-faint); }
+.todo-cfg-del:hover { color: var(--danger); }
 .notes-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(150px * var(--scale)), 1fr)); gap: .6em; overflow-y: auto; flex: 1; align-content: start; }
 /* notes in one grid row share its height: keep the tools pinned to the bottom of the taller card */
 .note { position: relative; border-radius: var(--r-card); padding: .35em; background: var(--note, #eee); display: flex; flex-direction: column; }

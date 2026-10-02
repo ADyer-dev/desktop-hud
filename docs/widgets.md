@@ -31,7 +31,7 @@ HUD.widgets.register('clock', {
 | `icon` | `ICONS[name]`, or a generic square | The glyph on the minimized button. |
 | `settings` | `[]` | Entries for the sheet. See [Settings entries](#settings-entries). |
 | `status()` | Companion connected or offline | Returns `{ state: 'ok' \| 'warn' \| 'off', text }`. The sheet calls it 1 time per second while it is open. |
-| `render(el)` | none | Fills the sheet's custom area, for example a calendar accounts editor. |
+| `render(el)` | none | Fills the sheet's custom area, for example a calendar accounts editor. An `<input>` or `<textarea>` in this area also takes relayed keys (Wallpaper Engine). A relayed `Enter` reaches the box as a bubbling `sheet-enter` event, so listen for `sheet-enter` as well as a `keydown` of `Enter`. |
 | `minimize(on)` + `minimized()` | `HUD.windows` round button | Use these when a widget collapses its own way. Notifications collapses to its bell, so it gets no second button. |
 | `showKey` | `show_<name>` | The setting that `Hide widget` turns off. |
 
@@ -98,4 +98,18 @@ Both calls return `{ section, values }`.
 - **Only listed sections and fields are reachable.** `SECTIONS` in `widget-config.js` lists them. Today it lists `calendar` (`icsUrls` secret, `refreshMinutes`) and `github` (`token` secret, `repos`, `labels`, `repoHints`). The companion token is never reachable.
 - **Errors are JSON.** An error response is `{ error }` with status 400, 403, 404, 405, 413, 415 or 500. The error text names fields, never values.
 
-To add a section, add an entry to `SECTIONS`. Mark a field `secret: true` if a stranger could use its value. The companion applies `calendar` changes immediately. It applies other sections at the next restart.
+To add a section, add an entry to `SECTIONS`. Mark a field `secret: true` if a stranger could use its value. The companion applies `calendar` and `github` changes immediately. After a `github` change, it sends `{ t: 'gh.configured', on }` to every wallpaper. It applies other sections at the next restart.
+
+## Todo widget sheet
+
+`wallpaper/js/todo-settings.js` fills the sheet of the todo widget (Todo, Notes and Issues):
+
+- **Status line:** `GitHub ok as <login>, N repos`, or the problem in plain words.
+- **Connections:** token set or not, the login and scopes that GitHub reports, the rate limit left, the repos, and the local filer model (running, idle or off) with its model file name.
+- **Test connection:** sends `{ t: 'gh.check' }`. The companion calls `GET https://api.github.com/user` with the stored token (`GitHub.check()` in `companion/src/github.js`) and answers `{ github, llm }`. The answer never contains the token.
+- **Replace token:** a password box. The sheet writes the token with `writeConfig('github', { token })`, empties the box, then tests the new token.
+- **Repos and default labels:** add and remove. Each change shows a toast with Undo.
+
+## Todo list keys
+
+When the add box has the keyboard, `↓` selects the first task. While a task is selected: `↑` `↓` `Home` `End` move, `Space` checks, `F2` or `Enter` edits in place (`Enter` saves, `Esc` cancels), `Del` deletes, `+` adds a subtask, `Esc` goes back to the add box. A click on a task selects it, and a double-click edits it. Deleting a task or a note, and Clear done, show a toast with Undo.

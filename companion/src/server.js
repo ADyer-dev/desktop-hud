@@ -79,14 +79,34 @@ const backgrounds = createBackgroundsRoute({
   log,
 });
 // per-widget config (issue #11): GET/PUT /widget-config/<section>, token-checked, secrets
-// write-only. the calendar section applies live through the config.json watch below
+// write-only. the calendar section applies live through the config.json watch below; the
+// github section at once, so a token replaced in the todo sheet can be tested straight away
 const widgetConfig = createWidgetConfigRoute({
   tokenOk,
   file: path.join(ROOT, 'config.json'),
   origins: ALLOWED_ORIGINS,
   defaults: DEFAULTS,
   log,
+  onChange: /** @param {string} name - the section written @returns {void} */ (name) => {
+    if (name !== 'github') return;
+    try { reloadGithub(loadConfig().github); } catch (e) { log(`github: config reload failed: ${e.message}`); }
+  },
 });
+
+/**
+ * Applies a (re)read github section of config.json to the running companion: token, repo
+ * allowlist, default labels and repo hints. repoRoots keeps its startup value (the checkout
+ * scan is built once). Tells every wallpaper when the token or the lists changed.
+ *
+ * @param {{token?: string, repos?: string[], labels?: string[], repoHints?: Record<string, string>}} next - the github section
+ * @returns {void}
+ */
+function reloadGithub(next) {
+  cfg.github = { ...next, repoRoots: cfg.github.repoRoots };
+  if (!github.reconfigure(next)) return;
+  log(`github: config reloaded (${github.configured ? 'token set' : 'no token'}, ${github.allowlist.length} listed repos)`);
+  broadcast({ t: 'gh.configured', on: github.configured });
+}
 const server = http.createServer((req, res) => {
   if (!LOCAL_HOSTS.has(req.headers.host)) { res.writeHead(403).end(); return; }
   if (backgrounds(req, res)) return;
@@ -140,6 +160,8 @@ function snapshot() {
     githubConfigured: github.configured,
     llm: llm.status,        // off | starting | ready | asleep | error (issues tab capture box)
     llmReason: llm.reason,
+    // the push-to-talk chord the issues tab names under its capture box; '' while voice notes are off
+    voiceChord: voice.configured ? String(cfg.voice.chord || '') : '',
     notifClearedAt: store.data.notifClearedAt,
     layout: store.data.layout,
     ui: store.data.ui,
@@ -307,6 +329,12 @@ wss.on('connection', (ws) => {
         catch (e) { log(`github: ${e.message}`); send(ws, { t: 'gh.states', reqId: m.reqId, error: e.message, status: e.status || 0 }); }
         break;
       case 'gh.open': github.open(m.url); break;
+      // the todo widget's settings sheet: the stored token checked with github (login, scopes,
+      // rate limit, repo count) and the local filer model's state. check() never throws and
+      // never puts the token in its answer
+      case 'gh.check':
+        send(ws, { t: 'gh.check', reqId: m.reqId, github: await github.check(), llm: { status: llm.status, reason: llm.reason, model: cfg.llm.model ? path.basename(llm.model) : '' } });
+        break;
       // pulse panel click: opens the fixed airhub pulse page; the widget never sends a url
       case 'pulse.open': send(ws, { t: 'pulse.opened', reqId: m.reqId, ok: pulse.openPage() }); break;
       // waiting-on-you panel click: opens the fixed airhub decide page; the widget never sends a url
@@ -414,6 +442,7 @@ fs.watchFile(path.join(ROOT, 'config.json'), { interval: 2000 }, () => {
   try {
     const all = loadConfig();
     cfg.backgrounds = all.backgrounds; // the routes read it per request; pages pick it up on reconnect
+    reloadGithub(all.github); // a hand-edited token or repo list; a no-op after the sheet's own write
     const next = all.calendar;
     if (!calendar.reconfigure(next)) return;
     cfg.calendar = next;
