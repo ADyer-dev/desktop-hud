@@ -60,6 +60,41 @@ HUD.backgrounds = (function () {
     return pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
   }
 
+  // a picture whose mean brightness (0..1, after the dim setting) is above this counts as
+  // bright: the glass darkens and frameless text gets a stronger shadow (hud.css html.bg-bright)
+  const BRIGHT = 0.45;
+
+  /**
+   * Gives the mean brightness of rgba pixels (Rec. 709 weights on the stored values).
+   *
+   * @param {ArrayLike<number>} data - rgba bytes, as getImageData returns them
+   * @returns {number|null} 0 (black) to 1 (white); null without pixels
+   * @example
+   * HUD.backgrounds.lumaOf([255, 255, 255, 255]); // 1
+   */
+  function lumaOf(data) {
+    const n = Math.floor(data.length / 4);
+    if (!n) return null;
+    let sum = 0;
+    // integer weights (x 10000) keep white at exactly 1
+    for (let i = 0; i < n * 4; i += 4) sum += 2126 * data[i] + 7152 * data[i + 1] + 722 * data[i + 2];
+    return sum / (n * 255 * 10000);
+  }
+
+  /**
+   * Tells whether a picture reads as bright once the dim layer is over it.
+   *
+   * @param {number|null} luma - lumaOf the picture; null when unknown
+   * @param {unknown} dimPct - background_dim (0..90 %)
+   * @returns {boolean} true when the glass should darken
+   * @example
+   * HUD.backgrounds.isBright(0.8, 60); // false
+   */
+  function isBright(luma, dimPct) {
+    if (typeof luma !== 'number') return false;
+    return luma * (1 - (Number(dimPct) || 0) / 100) > BRIGHT;
+  }
+
   /**
    * Converts the minutes setting to milliseconds: at least 1 minute, 15 for anything not a number.
    *
@@ -253,6 +288,34 @@ HUD.backgrounds = (function () {
     const imgs = [...box.querySelectorAll('img')];
     let front = 0;
     let preloading = null; // { name, ok: Promise<boolean> } for the back image
+    let luma = null; // brightness of the picture on screen, null when unknown or none
+    const root = document.documentElement;
+
+    /**
+     * Measures a loaded picture's mean brightness from a tiny copy of it.
+     *
+     * @param {HTMLImageElement} img - a decoded image
+     * @returns {number|null} lumaOf the picture; null when the canvas may not be read (another origin)
+     */
+    const measure = (img) => {
+      try {
+        const c = document.createElement('canvas');
+        c.width = 32; c.height = 18;
+        const g = c.getContext('2d', { willReadFrequently: true });
+        g.drawImage(img, 0, 0, c.width, c.height);
+        return lumaOf(g.getImageData(0, 0, c.width, c.height).data);
+      } catch { return null; }
+    };
+    /**
+     * Marks the page for the glass styles: bg-photo while a picture shows, bg-bright while it reads as bright.
+     *
+     * @param {boolean} on - whether a picture shows
+     * @returns {void}
+     */
+    const tone = (on) => {
+      root.classList.toggle('bg-photo', on);
+      root.classList.toggle('bg-bright', on && isBright(luma, HUD.props.background_dim));
+    };
 
     /**
      * Loads a picture into an image element and waits until it can be drawn.
@@ -331,6 +394,8 @@ HUD.backgrounds = (function () {
         imgs[front].classList.remove('front');
         front = 1 - front;
         box.classList.add('on');
+        luma = measure(back);
+        tone(true);
         // the old picture stays in the back image until the fade ends; only then may a preload replace it
         await new Promise((r) => setTimeout(r, fadeMs()));
         return true;
@@ -344,6 +409,8 @@ HUD.backgrounds = (function () {
         preloading = null;
         box.classList.remove('on');
         for (const img of imgs) { img.classList.remove('front'); img.removeAttribute('src'); }
+        luma = null;
+        tone(false);
       },
     });
 
@@ -361,6 +428,7 @@ HUD.backgrounds = (function () {
      * @returns {void}
      */
     function onProps(p) {
+      if (box.classList.contains('on')) tone(true); // the dim setting moves the bright line
       clearTimeout(debounce);
       debounce = setTimeout(() => shuffler.setConfig({ folder: p.background_folder, minutes: p.background_shuffle_minutes }), 300);
     }
@@ -384,5 +452,5 @@ HUD.backgrounds = (function () {
    */
   function next() { if (shuffler) shuffler.next(); }
 
-  return { start, listen, next, hasFolder, themeOn, pickNext, createShuffler, FADE_MS };
+  return { start, listen, next, hasFolder, themeOn, pickNext, createShuffler, lumaOf, isBright, FADE_MS };
 })();

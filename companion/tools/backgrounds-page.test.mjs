@@ -242,3 +242,26 @@ test('main.js drops the custom image/video for a folder, scene.js asks themeOn, 
   assert.ok(main.indexOf('HUD.backgrounds.start();') > still, 'after the still-mode return');
   assert.match(read('js', 'scene.js'), /HUD\.backgrounds\.themeOn\(HUD\.props\)/);
 });
+
+test('lumaOf: the mean brightness of rgba pixels, 0 for black and 1 for white', () => {
+  const { HUD } = loadPage();
+  assert.equal(HUD.backgrounds.lumaOf([0, 0, 0, 255, 0, 0, 0, 255]), 0);
+  assert.equal(HUD.backgrounds.lumaOf([255, 255, 255, 255]), 1);
+  const half = HUD.backgrounds.lumaOf([255, 255, 255, 255, 0, 0, 0, 255]);
+  assert.ok(Math.abs(half - 0.5) < 1e-9, String(half));
+  assert.equal(HUD.backgrounds.lumaOf([]), null, 'no pixels: unknown');
+});
+
+test('isBright: a bright picture counts unless the dim setting darkens it enough', () => {
+  const { HUD } = loadPage();
+  assert.equal(HUD.backgrounds.isBright(0.8, 0), true);
+  assert.equal(HUD.backgrounds.isBright(0.3, 0), false);
+  assert.equal(HUD.backgrounds.isBright(0.8, 60), false, '0.8 dimmed by 60 % is 0.32');
+  assert.equal(HUD.backgrounds.isBright(null, 0), false, 'unknown brightness');
+});
+
+test('hud.css darkens the glass and shadows frameless text over photos', () => {
+  const css = read('css', 'hud.css');
+  assert.match(css, /html\.bg-photo [^{]*\.hero-day/);
+  assert.match(css, /html\.bg-bright \{[^}]*--glass:/);
+});

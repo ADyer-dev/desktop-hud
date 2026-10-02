@@ -8,28 +8,35 @@ HUD.windows = (function () {
   const { $, $$ } = HUD;
   const GRID = 8;
   const MARGIN = 12;
+  const GAP = 8; // the space a grown widget keeps from the widget it stops at
 
-  // Defaults for a 16:9 screen, arranged around the portrait (face ≈ 45–70% x).
+  // Defaults for a 16:9 screen, arranged around the portrait (face ≈ 45–70% x): the terminal
+  // over the calendar on the left, notifications, todo and pulse down the right, the clock and
+  // now playing in the middle. They never overlap down to 1280x720 css px (1920x1080 at 150 %
+  // windows scaling), min sizes included: companion/tools/layout-page.test.mjs checks it.
   const DEFAULTS = {
-    clock:         { x: 0.325, y: 0.030, w: 0.350, h: 0.150 },
-    terminal:      { x: 0.010, y: 0.020, w: 0.330, h: 0.680 },
-    calendar:      { x: 0.010, y: 0.720, w: 0.150, h: 0.255 },
-    notifications: { x: 0.770, y: 0.020, w: 0.220, h: 0.390 },
-    todo:          { x: 0.770, y: 0.425, w: 0.220, h: 0.290 },
-    media:         { x: 0.385, y: 0.800, w: 0.230, h: 0.120 }, // overlay, under the chin
-    // pulse: bottom-left, between the calendar and the media overlay, under the terminal
-    pulse:         { x: 0.170, y: 0.715, w: 0.200, h: 0.260 },
-    // settings cog: bottom-right corner, clear of the right column. its size is fixed in css
-    // (.icon-widget), w/h here only keep the clamp in place() honest
+    clock:         { x: 0.350, y: 0.030, w: 0.300, h: 0.150 },
+    terminal:      { x: 0.010, y: 0.020, w: 0.330, h: 0.530 },
+    calendar:      { x: 0.010, y: 0.585, w: 0.200, h: 0.395 },
+    notifications: { x: 0.770, y: 0.020, w: 0.220, h: 0.280 },
+    todo:          { x: 0.770, y: 0.315, w: 0.220, h: 0.315 },
+    media:         { x: 0.385, y: 0.780, w: 0.230, h: 0.160 }, // overlay, under the chin
+    pulse:         { x: 0.770, y: 0.645, w: 0.220, h: 0.220 },
+    // settings cog: bottom-right corner, under the right column. its size is fixed in css
+    // (.icon-widget, 34px at 100 %), the same as its data-minw/minh
     settings:      { x: 0.975, y: 0.950, w: 0.018, h: 0.032 },
   };
   const MEDIA_DEFAULTS = {
     overlay: DEFAULTS.media,
-    panel: { x: 0.770, y: 0.735, w: 0.220, h: 0.160 },
+    panel: { x: 0.385, y: 0.760, w: 0.230, h: 0.200 },
   };
-  // Bump when a widget's design changes enough that its saved rect no longer fits.
-  const LAYOUT_VERSION = 3;
-  const RESET_ON_UPGRADE = ['media']; // v3: media back to overlay by default
+  // Bump when a widget's design changes enough that its saved rect no longer fits. Each
+  // version names the widgets whose saved rects it drops.
+  const LAYOUT_VERSION = 4;
+  const RESET_ON_UPGRADE = {
+    3: ['media'], // media back to overlay by default
+    4: ['clock', 'terminal', 'calendar', 'notifications', 'todo', 'media', 'pulse', 'settings'], // the no-overlap defaults (#9)
+  };
 
   let layout = {};
   let mediaStyle = 'overlay';
@@ -45,24 +52,202 @@ HUD.windows = (function () {
   const locked = () => document.body.classList.contains('layout-locked');
   const snap = (v) => Math.round(v / GRID) * GRID;
 
-  function rectFor(id) {
-    const f = layout[id] || DEFAULTS[id] || { x: 0.3, y: 0.3, w: 0.25, h: 0.3 };
-    return { x: f.x * innerWidth, y: f.y * innerHeight, w: f.w * innerWidth, h: autoH[id] || f.h * innerHeight, z: f.z };
-  }
+  // ---------------------------------------------------------------- placement (pure)
 
-  function place(el, r) {
-    const minW = Number(el.dataset.minw || 180), minH = Number(el.dataset.minh || 80);
-    const w = Math.max(minW, Math.min(r.w, innerWidth - MARGIN * 2));
-    const h = Math.max(minH, Math.min(r.h, innerHeight - MARGIN * 2));
-    const x = Math.max(MARGIN, Math.min(r.x, innerWidth - w - MARGIN));
-    const y = Math.max(MARGIN, Math.min(r.y, innerHeight - h - MARGIN));
-    Object.assign(el.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
-    if (r.z) { el.style.zIndex = r.z; zTop = Math.max(zTop, r.z); }
+  /**
+   * Clamps a rect to the screen: at least the min size, at most the screen less the margins,
+   * and moved back inside the margins. This is all a drag gets.
+   *
+   * @param {{x: number, y: number, w: number, h: number}} r - wanted rect in px
+   * @param {{w: number, h: number}} min - min size in px
+   * @param {{w: number, h: number}} screen - viewport size in css px
+   * @returns {{x: number, y: number, w: number, h: number}} the clamped rect
+   * @example
+   * clampRect({ x: -5, y: 900, w: 300, h: 300 }, { w: 260, h: 240 }, { w: 1920, h: 1080 }); // { x: 12, y: 768, w: 300, h: 300 }
+   */
+  function clampRect(r, min, screen) {
+    const w = Math.max(min.w, Math.min(r.w, screen.w - MARGIN * 2));
+    const h = Math.max(min.h, Math.min(r.h, screen.h - MARGIN * 2));
+    const x = Math.max(MARGIN, Math.min(r.x, screen.w - w - MARGIN));
+    const y = Math.max(MARGIN, Math.min(r.y, screen.h - h - MARGIN));
     return { x, y, w, h };
   }
 
+  /**
+   * Places one widget whose drawn height may be more than its saved height (its min height or
+   * its content asked for more) without covering a neighbour in its column.
+   *
+   * @param {{x: number, y: number, w: number, h: number}} want - the saved spot in px, h = the height it wants drawn
+   * @param {number} savedH - the saved height in px; growth is anything past it
+   * @param {{w: number, h: number}} min - min size in px
+   * @param {Array<{x: number, y: number, w: number, h: number}>} others - the rects it must not cover
+   * @param {{w: number, h: number}} screen - viewport size in css px
+   * @returns {{x: number, y: number, w: number, h: number}} the rect to draw
+   * @remarks A neighbour counts when it shares part of the widget's width and lies wholly above
+   *   the saved top or wholly below the saved bottom; one the saved spot already overlaps is a
+   *   deliberate overlap and is ignored. The widget stays at its saved top when it fits, moves up
+   *   no further than the neighbour above, and with less room than it wants fills the room
+   *   between the two neighbours (its content scrolls). With no room for its min height it falls
+   *   back to clampRect, the old behaviour.
+   * @example
+   * fitRect({ x: 19, y: 778, w: 288, h: 300 }, 275, { w: 260, h: 240 }, [terminalRect], { w: 1920, h: 1080 });
+   */
+  function fitRect(want, savedH, min, others, screen) {
+    const plain = clampRect(want, min, screen);
+    const { x, w, h } = plain;
+    const y0 = want.y;
+    const column = others.filter((o) => o.x < x + w - 0.5 && o.x + o.w > x + 0.5);
+    const above = column.filter((o) => o.y + o.h <= y0 + 0.5);
+    const below = column.filter((o) => o.y >= y0 + savedH - 0.5);
+    /**
+     * Tells whether a rect shares rows with a neighbour above or below.
+     *
+     * @param {{y: number, h: number}} r - the candidate rect
+     * @returns {boolean} true when it would cover one
+     */
+    const hits = (r) => [...above, ...below].some((o) => r.y < o.y + o.h - 0.5 && o.y < r.y + r.h - 0.5);
+    if (!hits(plain)) return plain;
+    const top = Math.max(MARGIN, ...above.map((o) => o.y + o.h + GAP));
+    const bottom = Math.min(screen.h - MARGIN, ...below.map((o) => o.y - GAP));
+    const room = bottom - top;
+    if (room >= h) return { x, y: Math.max(top, Math.min(y0, bottom - h)), w, h };
+    if (room >= min.h) return { x, y: top, w, h: room };
+    return plain;
+  }
+
+  /**
+   * Lays out every widget: each in page order is fitted (fitRect) around the widgets placed
+   * before it and the saved spots of the ones after it.
+   *
+   * @param {Array<{id: string, frac: {x: number, y: number, w: number, h: number}, minW: number, minH: number,
+   *   autoH?: number|null, obstacle?: boolean}>} items - widgets in page order: saved rect as screen
+   *   fractions, min size in px at 100 % ui scale, the content height asked for (px), and false
+   *   obstacle for a widget that is hidden
+   * @param {{w: number, h: number}} screen - viewport size in css px
+   * @param {number} [scale] - ui scale (1 = 100 %); min sizes grow with it like the content does
+   * @returns {Record<string, {x: number, y: number, w: number, h: number}>} px rect per id
+   * @example
+   * layoutRects([{ id: 'terminal', frac: DEFAULTS.terminal, minW: 420, minH: 220 }], { w: 1920, h: 1080 });
+   */
+  function layoutRects(items, screen, scale = 1) {
+    const prep = items.map((it) => {
+      const f = it.frac;
+      const min = { w: it.minW * scale, h: it.minH * scale };
+      const savedH = f.h * screen.h;
+      const want = { x: f.x * screen.w, y: f.y * screen.h, w: f.w * screen.w, h: it.autoH || savedH };
+      // the spot a later widget holds before its own turn: saved rect, min width, no growth
+      const spot = clampRect({ ...want, h: savedH }, { w: min.w, h: 0 }, screen);
+      return { it, min, savedH, want, spot };
+    });
+    const out = {};
+    prep.forEach((p, k) => {
+      const others = [];
+      prep.forEach((q, j) => { if (j !== k && q.it.obstacle !== false) others.push(j < k ? out[q.it.id] : q.spot); });
+      out[p.it.id] = fitRect(p.want, p.savedH, p.min, others, screen);
+    });
+    return out;
+  }
+
+  /**
+   * Brings a saved layout up to LAYOUT_VERSION: drops the rects each newer version resets.
+   *
+   * @param {Record<string, unknown>} saved - the layout from the companion store
+   * @returns {{layout: Record<string, unknown>, dirty: boolean}} the layout to use, and whether it changed (save it back)
+   * @example
+   * upgradeLayout({ _v: 3, calendar: { x: 0.01, y: 0.72, w: 0.15, h: 0.255 } }); // { layout: { _v: 4 }, dirty: true }
+   */
+  function upgradeLayout(saved) {
+    const next = { ...(saved || {}) };
+    const from = Number(next._v) || 1;
+    if (from >= LAYOUT_VERSION) return { layout: next, dirty: false };
+    for (let v = from + 1; v <= LAYOUT_VERSION; v++) for (const id of RESET_ON_UPGRADE[v] || []) delete next[id];
+    next._v = LAYOUT_VERSION;
+    return { layout: next, dirty: true };
+  }
+
+  // ---------------------------------------------------------------- placement (page)
+
+  /**
+   * Reads the ui scale the settings set on :root (--scale).
+   *
+   * @returns {number} 1 = 100 %
+   */
+  function uiScale() {
+    return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--scale')) || 1;
+  }
+
+  /**
+   * Reads a window's saved rect as screen fractions: the saved layout, else the default.
+   *
+   * @param {string} id - the window's data-win
+   * @returns {{x: number, y: number, w: number, h: number, z?: number}} fractions
+   */
+  function fracFor(id) {
+    return layout[id] || DEFAULTS[id] || { x: 0.3, y: 0.3, w: 0.25, h: 0.3 };
+  }
+
+  /**
+   * Reads a window's min size from its markup, in px at 100 % ui scale.
+   *
+   * @param {HTMLElement} el - the window
+   * @returns {{w: number, h: number}} min size
+   */
+  function minOf(el) {
+    return { w: Number(el.dataset.minw || 180), h: Number(el.dataset.minh || 80) };
+  }
+
+  /**
+   * Draws a window at a rect (drag path: screen clamp only, no neighbour fitting).
+   *
+   * @param {HTMLElement} el - the window
+   * @param {{x: number, y: number, w: number, h: number, z?: number}} r - rect in px
+   * @returns {{x: number, y: number, w: number, h: number}} the rect drawn
+   */
+  function place(el, r) {
+    const s = uiScale(), m = minOf(el);
+    return draw(el, clampRect(r, { w: m.w * s, h: m.h * s }, { w: innerWidth, h: innerHeight }), r.z);
+  }
+
+  /**
+   * Sets a window's position, size and stacking.
+   *
+   * @param {HTMLElement} el - the window
+   * @param {{x: number, y: number, w: number, h: number}} r - rect in px
+   * @param {number} [z] - saved z-index
+   * @returns {{x: number, y: number, w: number, h: number}} the same rect
+   */
+  function draw(el, r, z) {
+    Object.assign(el.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
+    if (z) { el.style.zIndex = z; zTop = Math.max(zTop, z); }
+    return r;
+  }
+
+  /**
+   * Lays out every window (layoutRects) and draws them; a window mid-drag keeps its rect.
+   *
+   * @returns {void}
+   */
+  function applyLayout() {
+    const els = wins();
+    const rects = layoutRects(els.map((el) => {
+      const id = el.dataset.win, m = minOf(el);
+      return { id, frac: fracFor(id), minW: m.w, minH: m.h, autoH: autoH[id] || null, obstacle: !el.classList.contains('hidden') };
+    }), { w: innerWidth, h: innerHeight }, uiScale());
+    for (const el of els) {
+      if (el.classList.contains('dragging') || el.classList.contains('resizing')) continue;
+      draw(el, rects[el.dataset.win], fracFor(el.dataset.win).z);
+    }
+  }
+
+  /**
+   * Lays out every window and refits the terminal to its new size.
+   *
+   * @returns {void}
+   * @example
+   * HUD.windows.applyAll(); // after a widget was shown or hidden
+   */
   function applyAll() {
-    for (const el of wins()) place(el, rectFor(el.dataset.win));
+    applyLayout();
     HUD.terminal && requestAnimationFrame(HUD.terminal.fitAll);
   }
 
@@ -83,11 +268,18 @@ HUD.windows = (function () {
   // a widget sizes its window to its content (px), or null to go back to the saved height.
   // the top-left stays put and place() keeps the window on screen. mid-drag it only records the
   // height: the drag owns the rect until mouseup, and the widget refits on win-resized
+  /**
+   * Sizes a window to its content, or back to its saved height; neighbours are respected (fitRect).
+   *
+   * @param {string} id - the window's data-win
+   * @param {number|null} h - wanted height in px, or null for the saved height
+   * @returns {void}
+   * @example
+   * HUD.windows.autoHeight('todo', 520);
+   */
   function autoHeight(id, h) {
     if (h) autoH[id] = h; else delete autoH[id];
-    const el = $(`.win[data-win="${id}"]`);
-    if (!el || el.classList.contains('dragging') || el.classList.contains('resizing')) return;
-    place(el, rectFor(id));
+    applyLayout();
   }
 
   function front(el) {
@@ -206,16 +398,11 @@ HUD.windows = (function () {
     try { setLocked(localStorage.getItem('hud.layoutLocked') === '1'); } catch { setLocked(false); }
 
     HUD.on('state', (m) => {
-      layout = m.layout || {};
+      const up = upgradeLayout(m.layout);
+      layout = up.layout;
       stateLoaded = true;
-      let dirty = false;
-      if ((layout._v || 1) < LAYOUT_VERSION) {
-        for (const id of RESET_ON_UPGRADE) delete layout[id];
-        layout._v = LAYOUT_VERSION;
-        layout._mediaStyle = mediaStyle;
-        dirty = true;
-      }
-      dirty = syncMediaStyle() || dirty;
+      if (up.dirty) layout._mediaStyle = mediaStyle;
+      const dirty = syncMediaStyle() || up.dirty;
       if (dirty) HUD.send({ t: 'store.set', key: 'layout', value: layout });
       applyAll();
     });
@@ -224,5 +411,5 @@ HUD.windows = (function () {
     applyAll();
   }
 
-  return { start, reset, applyAll, setMediaStyle, autoHeight };
+  return { start, reset, applyAll, setMediaStyle, autoHeight, clampRect, fitRect, layoutRects, upgradeLayout, DEFAULTS, MEDIA_DEFAULTS, LAYOUT_VERSION, MARGIN, GAP };
 })();

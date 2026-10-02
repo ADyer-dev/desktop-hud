@@ -11,7 +11,14 @@
     return !s ? '' : /^[a-z]:[\\/]/i.test(s) ? 'file:///' + s : s;
   };
 
-  function applyProps(p) {
+  /**
+   * Applies the effective properties to the page: accent, glass, scale, background and which widgets show.
+   *
+   * @param {Record<string, unknown>} p - the effective props (HUD.props)
+   * @param {string[]} [changed] - the keys that moved; every key on the first call
+   * @returns {void}
+   */
+  function applyProps(p, changed) {
     const rgb = String(p.schemecolor || '0.92 0.92 0.92').split(' ').map((c) => Math.round(Number(c) * 255));
     root.style.setProperty('--accent', `rgb(${rgb.join(' ')})`);
     root.style.setProperty('--accent-rgb', rgb.join(' '));
@@ -34,7 +41,9 @@
     $('#bg-dim').style.background = `rgb(0 0 0 / ${Number(p.background_dim) / 100})`;
 
     for (const [prop, id] of Object.entries(WIDGETS)) $('#' + id).classList.toggle('hidden', p[prop] === false);
-    requestAnimationFrame(() => HUD.terminal.fitAll());
+    // a hidden widget frees its spot for a growing neighbour, and min sizes follow the ui scale
+    if (!changed || changed.some((k) => k === 'ui_scale' || k in WIDGETS)) HUD.windows.applyAll();
+    else requestAnimationFrame(() => HUD.terminal.fitAll());
   }
 
   onProps(applyProps);

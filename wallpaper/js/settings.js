@@ -19,8 +19,20 @@ HUD.settingsPanel = (function () {
   const { $, h } = HUD;
 
   // `when: [key, value]` mirrors project.json's `"condition": "key.value == value"`
+  // `recent: true` keeps the paths used before as one-click choices under the box (a wallpaper
+  // page has no way to open a native folder picker); `picture: true` also shows the row while a
+  // background folder is set, whatever its `when` says (the blur applies to the folder's pictures)
   const SCHEMA = [
-    { group: 'Background' },
+    { group: 'Look' },
+    // folder shuffle (backgrounds.js): a set folder wins over the theme, image and video. desktop
+    // mode defaults it to companion/config.json backgrounds.folder
+    { key: 'background_folder', text: 'Background folder (shuffles its pictures, theme off)', type: 'textinput', value: '', placeholder: 'folder path, e.g. C:\\Users\\you\\Pictures\\backgrounds', recent: true },
+    { key: 'background_shuffle_minutes', text: 'Background shuffle (minutes)', type: 'slider', min: 1, max: 120, value: 15, unit: ' min' },
+    { key: 'background_blur', text: 'Background blur', type: 'slider', min: 0, max: 40, value: 0, when: ['use_theme', false], unit: 'px', picture: true },
+    { key: 'background_dim', text: 'Background dim', type: 'slider', min: 0, max: 90, value: 0, unit: '%' },
+    { key: 'panel_opacity', text: 'Panel opacity', type: 'slider', min: 20, max: 100, value: 80, unit: '%' },
+    { key: 'schemecolor', text: 'Focus accent color', type: 'color', value: '0.92 0.92 0.92' },
+    { group: 'Theme and picture' },
     { key: 'use_theme', text: 'Dark Girl background (audio responsive)', type: 'bool', value: true },
     { key: 'theme_colored', text: 'Theme: colored', type: 'bool', value: false, when: ['use_theme', true] },
     { key: 'theme_earring', text: 'Theme: earring', type: 'bool', value: true, when: ['use_theme', true] },
@@ -32,17 +44,9 @@ HUD.settingsPanel = (function () {
     { key: 'theme_mouse', text: 'Theme: mouse response (%)', type: 'slider', min: 0, max: 100, value: 0, when: ['use_theme', true], unit: '%' },
     { key: 'theme_glitch', text: 'Theme: glitch intensity (%)', type: 'slider', min: 0, max: 100, value: 25, when: ['use_theme', true], unit: '%', test: true },
     { key: 'theme_brightness', text: 'Theme: background brightness', type: 'slider', min: 40, max: 120, value: 100, when: ['use_theme', true], unit: '%' },
-    { key: 'background_image', text: 'Background image', type: 'file', fileType: 'image', value: '', when: ['use_theme', false] },
-    { key: 'background_video', text: 'Background video (overrides image)', type: 'file', fileType: 'video', value: '', when: ['use_theme', false] },
-    { key: 'background_blur', text: 'Background blur', type: 'slider', min: 0, max: 40, value: 0, when: ['use_theme', false], unit: 'px' },
-    { key: 'background_dim', text: 'Background dim', type: 'slider', min: 0, max: 90, value: 0, unit: '%' },
-    // folder shuffle (backgrounds.js): a set folder wins over the theme, image and video. desktop
-    // mode defaults it to companion/config.json backgrounds.folder
-    { key: 'background_folder', text: 'Background folder (shuffles its pictures, theme off)', type: 'textinput', value: '', placeholder: 'folder path, e.g. C:\\Users\\you\\Pictures\\backgrounds' },
-    { key: 'background_shuffle_minutes', text: 'Background shuffle (minutes)', type: 'slider', min: 1, max: 120, value: 15, unit: ' min' },
-    { group: 'Appearance' },
-    { key: 'schemecolor', text: 'Focus accent color', type: 'color', value: '0.92 0.92 0.92' },
-    { key: 'panel_opacity', text: 'Panel opacity', type: 'slider', min: 20, max: 100, value: 80, unit: '%' },
+    { key: 'background_image', text: 'Background image', type: 'file', fileType: 'image', value: '', when: ['use_theme', false], recent: true },
+    { key: 'background_video', text: 'Background video (overrides image)', type: 'file', fileType: 'video', value: '', when: ['use_theme', false], recent: true },
+    { group: 'Display' },
     { key: 'ui_scale', text: 'UI scale (%)', type: 'slider', min: 60, max: 160, value: 100, unit: '%' },
     { key: 'terminal_font_size', text: 'Terminal font size', type: 'slider', min: 10, max: 28, value: 15, unit: 'px' },
     { key: 'terminal_hints', text: 'Terminal: shortcut hints', type: 'combo', value: 'contextual', options: [
@@ -77,7 +81,108 @@ HUD.settingsPanel = (function () {
   const rows = {};   // key -> { el, control, readout, resetBtn, field }
   let panel, status, audioHint, audioTimer = null, editing = null, inputTarget = null;
 
-  function visible(field, p) { return !field.when || p[field.when[0]] === field.when[1]; }
+  /**
+   * Tells whether a row shows for the current props: its `when` holds, or it is a picture
+   * setting and a background folder is set.
+   *
+   * @param {{when?: [string, unknown], picture?: boolean}} field - the schema entry
+   * @param {Record<string, unknown>} p - the effective props (HUD.props)
+   * @returns {boolean} true when the row shows
+   * @example
+   * isVisible({ when: ['use_theme', false], picture: true }, { use_theme: true, background_folder: 'C:/walls' }); // true
+   */
+  function isVisible(field, p) {
+    return !field.when || p[field.when[0]] === field.when[1] || (!!field.picture && HUD.backgrounds.hasFolder(p));
+  }
+
+  // ---------------------------------------------------------------- recent paths
+  const RECENT_MAX = 6;
+
+  /**
+   * Compares two paths the way windows does: case blind, either slash, no trailing slash.
+   *
+   * @param {string} p - a path
+   * @returns {string} the comparison key
+   */
+  const pathKey = (p) => p.trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+
+  /**
+   * Puts a path at the head of a recent list: repeats dropped, at most six kept.
+   *
+   * @param {unknown} list - the stored list (anything not a string in it is dropped)
+   * @param {unknown} value - the path just used; empty adds nothing
+   * @param {number} [max] - how many to keep
+   * @returns {string[]} the new list, newest first
+   * @example
+   * rememberPath(['C:/a', 'C:/walls'], 'c:\\WALLS'); // ['c:\\WALLS', 'C:/a']
+   */
+  function rememberPath(list, value, max = RECENT_MAX) {
+    const v = String(value ?? '').trim();
+    const all = [v, ...(Array.isArray(list) ? list : [])].filter((p) => typeof p === 'string' && p.trim());
+    const seen = new Set();
+    return all.filter((p) => { const k = pathKey(p); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, max);
+  }
+
+  /**
+   * Shortens a path to its last two parts for a recent-path button.
+   *
+   * @param {string} p - a path
+   * @returns {string} e.g. "Pictures\backgrounds"; a short path as it is
+   * @example
+   * pathLabel('C:\\Users\\you\\Pictures\\backgrounds'); // 'Pictures\\backgrounds'
+   */
+  function pathLabel(p) {
+    const parts = String(p).split(/[\\/]+/).filter(Boolean);
+    if (parts.length <= 2) return String(p);
+    return parts.slice(-2).join(String(p).includes('\\') ? '\\' : '/');
+  }
+
+  /**
+   * Reads the recent paths for one setting; the background folder also offers the companion's default folder.
+   *
+   * @param {string} key - property key
+   * @returns {string[]} newest first
+   */
+  function recentFor(key) {
+    const stored = (HUD.ui.get('recentPaths') || {})[key];
+    const seed = key === 'background_folder' ? HUD.settings.base(key) : '';
+    const list = rememberPath(stored, '');
+    if (!seed || list.some((p) => pathKey(p) === pathKey(seed))) return list;
+    return [...list.slice(0, RECENT_MAX - 1), seed]; // the default stays reachable, last
+  }
+
+  /**
+   * Saves a path at the head of its setting's recent list (companion store, `ui.recentPaths`).
+   *
+   * @param {string} key - property key
+   * @param {string} value - the path
+   * @returns {void}
+   */
+  function addRecent(key, value) {
+    const all = { ...(HUD.ui.get('recentPaths') || {}) };
+    all[key] = rememberPath(all[key], value);
+    HUD.ui.set('recentPaths', all);
+    if (rows[key]) renderRecent(rows[key]);
+  }
+
+  /**
+   * Fills a row's recent-path buttons and hides the strip while it is empty or the row is hidden.
+   *
+   * @param {{field: {key: string}, el: HTMLElement, recentEl?: HTMLElement}} row - the row
+   * @returns {void}
+   */
+  function renderRecent(row) {
+    if (!row.recentEl) return;
+    const key = row.field.key;
+    const cur = pathKey(fileLabel(HUD.props[key]));
+    const btns = recentFor(key).map((p) => h('button', {
+      class: `bar-btn settings-recent-btn no-drag${pathKey(p) === cur ? ' active' : ''}`,
+      title: p,
+      onclick: () => { HUD.settings.set(key, p); addRecent(key, p); },
+    }, pathLabel(p)));
+    row.recentEl.replaceChildren(h('span', { class: 'settings-recent-label' }, 'Recent'), ...btns);
+    row.recentEl.classList.toggle('hidden', !btns.length || row.el.classList.contains('hidden'));
+  }
 
   function controlFor(field) {
     const p = HUD.props;
@@ -117,11 +222,22 @@ HUD.settingsPanel = (function () {
       case 'file':
       case 'textinput': {
         // a path box rather than a picker: a wallpaper cannot browse the disk, and we's own
-        // picker only exists inside we. relative to the wallpaper folder, or absolute
+        // picker only exists inside we. relative to the wallpaper folder, or absolute. paths
+        // used before sit under the box as one-click choices (renderRecent)
         const placeholder = field.placeholder || `${field.fileType} path, e.g. C:\\Users\\you\\Pictures\\bg.${field.fileType === 'video' ? 'mp4' : 'jpg'}`;
         const t = h('input', { type: 'text', class: 'hud-input settings-text', placeholder, spellcheck: 'false' });
         t.value = fileLabel(p[field.key]);
-        const commit = () => { const v = t.value.trim(); if (v !== fileLabel(HUD.props[field.key])) HUD.settings.set(field.key, v); };
+        /**
+         * Saves the typed path when it changed, and remembers it as a recent one.
+         *
+         * @returns {void}
+         */
+        const commit = () => {
+          const v = t.value.trim();
+          if (v === fileLabel(HUD.props[field.key])) return;
+          HUD.settings.set(field.key, v);
+          if (field.recent && v) addRecent(field.key, v);
+        };
         t.addEventListener('change', commit);
         t.addEventListener('blur', commit);
         t.addEventListener('focus', () => { editing = t; });
@@ -154,8 +270,9 @@ HUD.settingsPanel = (function () {
       h('label', { class: 'settings-label' }, field.text),
       h('span', { class: 'settings-control' }, control, ...extras),
       resetBtn);
-    rows[field.key] = { el, read, resetBtn, field, commit };
-    return el;
+    const recentEl = field.recent ? h('div', { class: 'settings-recent hidden', 'data-for': field.key }) : null;
+    rows[field.key] = { el, read, resetBtn, field, commit, recentEl };
+    return recentEl ? [el, recentEl] : [el];
   }
 
   // ---------------------------------------------------------------- lock screen
@@ -189,7 +306,7 @@ HUD.settingsPanel = (function () {
       h('p', { class: 'settings-note' }, 'Changes apply at once and are saved in the companion. They override the Wallpaper Engine properties panel until you next change that property there; ', h('span', { class: 'settings-mark' }, '\u25CF'), ' marks an override, \u21BA drops it.'));
     for (const s of SCHEMA) {
       if (s.group) body.append(h('h3', { class: 'settings-group' }, s.group));
-      else body.append(buildRow(s));
+      else body.append(...buildRow(s));
       // the glitch only fires on beats, so a wallpaper that never receives audio looks like a
       // slider that does nothing. the panel says why instead of leaving the user to guess: in we,
       // its per-wallpaper "Audio recording" box; in desktop mode (HudHost), audio.loopback in
@@ -222,8 +339,9 @@ HUD.settingsPanel = (function () {
     const p = HUD.props, o = HUD.settings.get();
     for (const r of Object.values(rows)) {
       r.read();
-      r.el.classList.toggle('hidden', !visible(r.field, p));
+      r.el.classList.toggle('hidden', !isVisible(r.field, p));
       r.el.classList.toggle('overridden', r.field.key in o);
+      renderRecent(r);
     }
     refreshAudioHint();
   }
@@ -314,5 +432,5 @@ HUD.settingsPanel = (function () {
     HUD.onProps(() => { if (!panel.classList.contains('hidden')) refresh(); });
   }
 
-  return { start, open, close, toggle, SCHEMA, audioHintKind };
+  return { start, open, close, toggle, SCHEMA, audioHintKind, rememberPath, pathLabel, isVisible };
 })();

@@ -480,7 +480,7 @@ HUD.issues = (function () {
     for (const l of $$('#w-todo .gh-repo-list:not(.hidden)')) want = Math.max(want, l.getBoundingClientRect().bottom - top + pad + 2);
     win.style.height = was;
     tab.scrollTop = st; // the auto height briefly left nothing to scroll
-    // place() still applies the widget's min height and keeps it on screen
+    // windows.js still applies the widget's min height, keeps it on screen and stops it at the widget below
     HUD.windows.autoHeight('todo', Math.min(Math.ceil(want), Math.round(innerHeight * MAX_FIT)));
   }
 
