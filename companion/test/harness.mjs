@@ -1,0 +1,218 @@
+// headless harness for the wallpaper ui (issue #37).
+//
+// serves wallpaper/ over http with a generated config.js, stands in for the companion on a
+// websocket (hello -> state, scripted replies to requests), and drives headless chrome over
+// the devtools protocol. tests import `open()` and assert against the live dom.
+//
+// what it can't prove: wallpaper engine's cef differs from chrome in places (no native wheel
+// scrolling in overflow boxes, no keyboard, a <select> crash). the harness mirrors the first two
+// on purpose: `wheel()` reports whether the hud's own handler took the event, and keys arrive
+// the way the native helper relays them (a 'key' message), not as browser keydowns.
+//
+// usage: const hud = await open({ state: { notifs: [...] } }); ... await hud.close();
+// needs chrome or edge; set CHROME_PATH to pick one explicitly.
+
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import WsClient, { WebSocketServer } from 'ws';
+
+// node 22 has a global WebSocket; node 20 does not, so the ws package's client stands in
+const WebSocketClient = globalThis.WebSocket ?? WsClient;
+
+const WALLPAPER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'wallpaper');
+const TOKEN = 'harness';
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2' };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// the first browser found wins; a missing one fails loudly rather than skipping tests silently
+function browserPath() {
+  const pf = process.env.ProgramFiles || 'C:\\Program Files', pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  const found = [process.env.CHROME_PATH, path.join(pf, 'Google/Chrome/Application/chrome.exe'), path.join(pf86, 'Google/Chrome/Application/chrome.exe'),
+    path.join(pf86, 'Microsoft/Edge/Application/msedge.exe'), path.join(pf, 'Microsoft/Edge/Application/msedge.exe'), '/usr/bin/google-chrome', '/usr/bin/chromium']
+    .find((p) => p && fs.existsSync(p));
+  if (!found) throw new Error('no chrome or edge found; set CHROME_PATH');
+  return found;
+}
+
+// the snapshot the real companion sends on hello (server.js snapshot()), empty but well-formed.
+// tests override any field through open({ state })
+function baseState() {
+  return {
+    t: 'state', terms: [], todos: [], notes: [], github: {}, githubConfigured: true, llm: 'off', llmReason: '',
+    notifClearedAt: 0, layout: {}, ui: {}, settings: {}, nowPlaying: null, art: null, notifs: [], events: [],
+    calendarConfigured: false, desktopForeground: true,
+  };
+}
+
+// minimal devtools protocol client over node's built-in websocket
+async function cdpClient(url, onEvent) {
+  const ws = new WebSocketClient(url);
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('cdp connect failed')); });
+  let seq = 0;
+  const waiting = new Map();
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.method) { onEvent(m.method, m.params); return; }
+    if (!waiting.has(m.id)) return;
+    const { res, rej } = waiting.get(m.id);
+    waiting.delete(m.id);
+    m.error ? rej(new Error(`${m.error.message} ${m.error.data || ''}`)) : res(m.result);
+  };
+  return {
+    send: (method, params = {}) => new Promise((res, rej) => { const id = ++seq; waiting.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params })); }),
+    close: () => ws.close(),
+  };
+}
+
+/**
+ * opens the wallpaper against a fake companion.
+ * @param {object} [o]
+ * @param {object} [o.state] fields merged over the base snapshot sent on hello
+ * @param {Record<string, (msg: object) => object|null|Promise<object|null>>} [o.handlers]
+ *   replies keyed by message type; a returned object is sent back with the request's reqId.
+ *   unhandled requests get no reply, as a companion that doesn't know them would
+ * @param {{width:number,height:number}} [o.viewport]
+ */
+export async function open({ state = {}, handlers = {}, viewport = { width: 1920, height: 1080 } } = {}) {
+  const sent = []; // every message the page sent to the companion, in order
+  const sockets = new Set();
+
+  // one http server: the wallpaper's files, a generated config.js, and the fake companion socket
+  const server = http.createServer((req, res) => {
+    let rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    if (rel === '/') rel = '/index.html';
+    if (rel === '/config.js') {
+      res.writeHead(200, { 'content-type': 'text/javascript' });
+      res.end(`window.HUD_CONFIG = { port: ${server.address().port}, token: '${TOKEN}' };`);
+      return;
+    }
+    const file = path.resolve(WALLPAPER, '.' + rel);
+    if (!file.startsWith(WALLPAPER + path.sep)) { res.writeHead(404).end(); return; }
+    fs.readFile(file, (err, body) => {
+      if (err) { res.writeHead(404).end(); return; }
+      res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream' });
+      res.end(body);
+    });
+  });
+  const wss = new WebSocketServer({ server });
+  wss.on('connection', (ws) => {
+    ws.on('message', async (raw) => {
+      const m = JSON.parse(raw);
+      if (m.t === 'hello') {
+        if (m.token !== TOKEN) { ws.close(4003); return; }
+        sockets.add(ws);
+        ws.send(JSON.stringify({ ...baseState(), ...state }));
+        return;
+      }
+      sent.push(m);
+      const fn = handlers[m.t];
+      const reply = fn ? await fn(m) : null;
+      if (reply && ws.readyState === 1) ws.send(JSON.stringify(m.reqId ? { ...reply, reqId: m.reqId } : reply));
+    });
+    ws.on('close', () => sockets.delete(ws));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  // headless chrome in a throwaway profile; the devtools port is read back from the profile
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'hud-harness-'));
+  const chrome = spawn(browserPath(), [
+    '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
+    '--disable-extensions', '--hide-scrollbars', '--mute-audio', `--window-size=${viewport.width},${viewport.height}`, 'about:blank',
+  ], { stdio: 'ignore' });
+  // uncaught exceptions and console.error in the page, so a test can assert there were none
+  const errors = [];
+  let cdp = null;
+  // closes everything open() opened; a setup that fails part way calls it too, or the live
+  // browser and server keep the test process from exiting
+  async function teardown() {
+    try { cdp?.close(); } catch { /* already gone */ }
+    chrome.kill();
+    for (const ws of sockets) ws.terminate();
+    wss.close();
+    server.close();
+    await sleep(200); // chrome releases the profile folder on exit
+    try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* a locked file is left for the os */ }
+  }
+  try {
+    let port = null;
+    for (let i = 0; i < 100 && !port; i++) {
+      try { port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0].trim(); } catch { await sleep(100); }
+    }
+    if (!port) throw new Error('chrome never opened its devtools port');
+    const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    cdp = await cdpClient(targets.find((t) => t.type === 'page').webSocketDebuggerUrl, (method, p) => {
+      if (method === 'Runtime.exceptionThrown') errors.push(p.exceptionDetails.exception?.description || p.exceptionDetails.text);
+      else if (method === 'Runtime.consoleAPICalled' && p.type === 'error') errors.push(p.args.map((a) => a.value ?? a.description).join(' '));
+    });
+    await cdp.send('Emulation.setDeviceMetricsOverride', { ...viewport, deviceScaleFactor: 1, mobile: false });
+    await cdp.send('Runtime.enable');
+  } catch (e) { await teardown(); throw e; }
+
+  // evaluates an expression (or a function source with args) in the page and returns its value
+  async function evaluate(fn, ...args) {
+    const expression = typeof fn === 'function' ? `(${fn})(...${JSON.stringify(args)})` : fn;
+    const r = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  }
+  // polls until the page-side predicate is truthy
+  async function waitFor(fn, { timeout = 5000, args = [] } = {}) {
+    const end = Date.now() + timeout;
+    for (;;) {
+      const v = await evaluate(fn, ...args);
+      if (v) return v;
+      if (Date.now() > end) throw new Error(`waitFor timed out: ${String(fn).slice(0, 120)}`);
+      await sleep(50);
+    }
+  }
+
+  try {
+    await cdp.send('Page.enable');
+    await cdp.send('Page.navigate', { url: `${base}/index.html` });
+    // connected flips inside the handler that emits the first state, so once it reads true every
+    // widget has rendered from that state. the server's send isn't enough: the page only reads
+    // the socket once it has finished loading
+    await waitFor(() => window.HUD && HUD.isConnected(), { timeout: 10000 });
+    await sleep(50); // layout and any animation frame the first render queued
+  } catch (e) { await teardown(); throw e; }
+
+  const hud = {
+    base, sent, errors, evaluate, waitFor,
+    // sends a message to the page as the companion would (broadcasts, relayed keys)
+    push(msg) { for (const ws of sockets) ws.send(JSON.stringify(msg)); return sleep(30); },
+    // a key the way the native helper relays it while a widget has the keyboard
+    key(vk, mods = {}) { return hud.push({ t: 'key', vk, ch: mods.ch || '', shift: !!mods.shift, ctrl: !!mods.ctrl, alt: !!mods.alt }); },
+    async click(selector) {
+      const r = await rectOf(selector);
+      for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: r.x, y: r.y, button: 'left', clickCount: 1 });
+      await sleep(30);
+    },
+    // a real wheel over the element's centre. returns whether the hud's own handler took it
+    // (preventDefault), which is what counts inside wallpaper engine: there the browser never
+    // scrolls an overflow box by itself, so an unhandled wheel does nothing
+    async wheel(selector, deltaY) {
+      const r = await rectOf(selector);
+      await evaluate(() => { window.__wheelTaken = null; if (!window.__wheelSpy) { window.__wheelSpy = true; window.addEventListener('wheel', (e) => { window.__wheelTaken = e.defaultPrevented; }); } });
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: r.x, y: r.y, deltaX: 0, deltaY });
+      await sleep(50);
+      return evaluate(() => window.__wheelTaken === true);
+    },
+    async screenshot(file) {
+      const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+      fs.writeFileSync(file, Buffer.from(data, 'base64'));
+      return file;
+    },
+    close: teardown,
+  };
+  async function rectOf(selector) {
+    const r = await evaluate((s) => { const el = document.querySelector(s); if (!el) return null; const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }, selector);
+    if (!r) throw new Error(`no element: ${selector}`);
+    return r;
+  }
+  return hud;
+}

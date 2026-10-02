@@ -85,6 +85,14 @@ export function namedRepo(note, repos) {
   const hits = repos.filter((r) => repoNameForms(r).some((f) => text.includes(` ${f} `)));
   return hits.length === 1 ? hits[0] : null;
 }
+// the repo a draft goes into when the widget sent one (issue #39). a repo the user picked for
+// this note stands. one only carried over from the last filed issue is a default, not a
+// choice: a note that names another of `repos` goes there instead, otherwise the default holds
+export function draftRepo(note, repo, picked, repos) {
+  if (picked) return repo;
+  const named = namedRepo(note, repos);
+  return named || repo;
+}
 const labelLines = (labels) => labels.map((l) => `- ${l.name}${l.description ? ` — ${String(l.description).slice(0, 200)}` : ''}`).join('\n') || '(none)';
 
 export class Llm extends EventEmitter {

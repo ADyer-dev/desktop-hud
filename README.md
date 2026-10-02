@@ -235,9 +235,13 @@ Code) don't take the mouse away: dragging over them still selects and copies as 
 shell, and the wheel still scrolls the app.
 
 **Todo / Notes / Issues.** Ctrl+Tab switches tabs, Tab moves between fields, Esc or clicking
-elsewhere releases the keyboard. Todo box: Enter adds. Notes: Enter = newline, Ctrl+N = new
-note. Long text wraps and the box grows with it (then scrolls, keeping the caret in view).
-Closing the last terminal spawns a fresh one.
+elsewhere releases the keyboard. Todo box: Enter adds. Tasks nest: the **+** on a row opens a
+box under it (Tab reaches it too), Enter adds a subtask and keeps the box open for the next
+one, Esc closes it. Subtasks nest as deep as you like and a parent shows how many of its own
+are done. Checking a task checks everything under it; reopening a subtask reopens the tasks
+above it; deleting a task takes its subtasks with it; Clear done prunes at every level.
+Notes: Enter = newline, Ctrl+N = new note. Long text wraps and the box grows with it (then
+scrolls, keeping the caret in view). Closing the last terminal spawns a fresh one.
 
 **Calendar.** The wheel scrolls the agenda anywhere over the widget. From the keyboard
 (Ctrl+` to the widget): ↑↓ and PgUp/PgDn scroll, ← → change the month, Home jumps to today,
@@ -276,7 +280,9 @@ issue to `bug`, `feature`/`enhancement`, `mod-idea`, `documentation`, `testing`,
 or `research`, adds an area label only when the note names the area, and a
 `priority:high/low` label only in repos that define them. With no repo picked it routes the
 note to one of the repos listed in `github.repoHints`; a note that names one of them ("spire
-qol: …", "sts2-draw-the-spire …") goes there without asking the model. About 0.5 s per draft
+qol: …", "sts2-draw-the-spire …") goes there without asking the model. After filing, the
+repo stays selected for the next note, but only as a default: a note naming another of those
+repos drafts there instead. A repo you pick in the fields always holds. About 0.5 s per draft
 on the GPU, 2 s when the model has to wake up, 4 s on the CPU. Everything stays on this machine.
 
 **Editing.** The fields behind the card (repo, labels, title, description) open with
@@ -483,6 +489,14 @@ the recording is a temp WAV deleted right after transcription.
 Open `http://127.0.0.1:17865/?token=<token>` in a browser (the install output prints it).
 Keyboard works natively there. Edit files in `wallpaper/`, then re-run `install.ps1 -NoStartup`
 to sync into Wallpaper Engine. Logs: `companion/data/companion.log`.
+
+`npm test` in `companion/` runs the tests. The wallpaper ones load `wallpaper/` in headless
+Chrome (or Edge; `CHROME_PATH` picks one) against a fake companion socket, so they need no
+running companion and never touch the real one. `test/harness.mjs` is the entry point:
+`open({ state, handlers })` serves the page, sends `state` on hello, answers requests from
+`handlers`, and returns helpers to evaluate in the page, click, wheel, relay keys the way the
+native helper does, and screenshot. Wallpaper Engine's browser still differs (no native wheel
+scrolling in overflow boxes, no `<select>`), so check a change there before calling it done.
 
 ## Uninstall
 

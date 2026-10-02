@@ -35,8 +35,11 @@ HUD.issues = (function () {
   let repos = null;       // [{ repo, private }] once loaded
   let labels = null;      // [{ name, color, description }] of labelsFor once loaded
   let labelsFor = '';     // the repo the label list belongs to
-  // kind and priority are what the model classified the draft as; empty for a typed draft
-  let state = { repo: '', labels: [], title: '', body: '', note: '', kind: '', priority: '', recent: [] };
+  // kind and priority are what the model classified the draft as; empty for a typed draft.
+  // repoPicked: the user chose the repo in the picker for this note. a repo routed by the model
+  // or kept from the last filed issue is only a default, and a note naming another repo wins
+  // over it when drafting (issue #39)
+  let state = { repo: '', repoPicked: false, labels: [], title: '', body: '', note: '', kind: '', priority: '', recent: [] };
   let configured = true;
   let llm = { status: 'off', reason: '' }; // drafting model, as reported by the companion
   let loading = false, loadingLabels = false, sending = false, drafting = false, enriching = false;
@@ -108,6 +111,7 @@ HUD.issues = (function () {
 
   function pick(repo) {
     state.repo = repo;
+    state.repoPicked = true;
     $('#gh-repo').value = repo;
     saveSoon();
     // chosen labels carry over; loadLabels drops the ones this repo does not define
@@ -310,13 +314,14 @@ HUD.issues = (function () {
     enrichSeq++; enriching = false; // a running exploration belongs to the previous draft
     $('#gh-capture').classList.add('busy');
     status(llm.status === 'ready' ? 'Drafting…' : 'Waking the drafting model…', 'busy');
-    const r = await HUD.request({ t: 'llm.draft', repo: state.repo, note: text }, 45000);
+    const r = await HUD.request({ t: 'llm.draft', repo: state.repo, picked: !!state.repoPicked, note: text }, 45000);
     drafting = false;
     $('#gh-capture').classList.remove('busy');
     if (!r) { status('No reply from the companion.', 'error'); return; }
     if (r.error) { status(r.error, 'error'); return; }
     const d = r.draft;
-    if (d.repo && d.repo !== state.repo) { state.repo = d.repo; $('#gh-repo').value = d.repo; labels = null; labelsFor = ''; }
+    // a repo the companion chose (routed, or named by the note) is still only a default
+    if (d.repo && d.repo !== state.repo) { state.repo = d.repo; state.repoPicked = false; $('#gh-repo').value = d.repo; labels = null; labelsFor = ''; }
     // the companion already limited the labels to the repo's own list; loadLabels keeps them
     state.labels = d.labels || [];
     state.title = title.value = d.title || '';
@@ -381,7 +386,8 @@ HUD.issues = (function () {
     state.recent = [{ ...r.issue, labels: state.labels, at: Date.now() }, ...(state.recent || [])].slice(0, MAX_KEPT);
     enrichSeq++; enriching = false; // filed: an exploration still running has nothing to land in
     state.title = state.body = state.note = state.kind = state.priority = '';
-    state.labels = []; // labels are per issue; the repo is kept for the next one
+    state.labels = []; // labels are per issue; the repo is kept for the next one,
+    state.repoPicked = false; // but only as a default a note naming another repo overrides
     title.value = body.value = note.value = '';
     title.dispatchEvent(new Event('input', { bubbles: true })); // shrink the auto-grown fields
     note.dispatchEvent(new Event('input', { bubbles: true }));
@@ -540,7 +546,7 @@ HUD.issues = (function () {
   const defaultField = () => (!configured ? null : showFields() ? $(state.repo ? '#gh-title' : '#gh-repo') : $('#gh-note'));
 
   function applyState(s, withDraft) {
-    state = { repo: '', labels: [], title: '', body: '', note: '', kind: '', priority: '', recent: [], ...(s || {}) };
+    state = { repo: '', repoPicked: false, labels: [], title: '', body: '', note: '', kind: '', priority: '', recent: [], ...(s || {}) };
     if (!Array.isArray(state.labels)) state.labels = [];
     for (const k of ['note', 'kind', 'priority']) if (typeof state[k] !== 'string') state[k] = '';
     delete state.type; // pre-label-picker drafts carried a type chip
