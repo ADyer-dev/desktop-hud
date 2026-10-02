@@ -19,7 +19,7 @@ import { LocalRepos } from './repos.js';
 import { Enricher } from './enrich.js';
 import { Voice, VoiceError } from './voice.js';
 import { Pulse } from './pulse.js';
-import { DecideFeed } from './decide.js';
+import { DecideFeed, pollMinutesFrom } from './decide.js';
 import { createBackgroundsRoute, backgroundFolder } from './backgrounds.js';
 import { createWidgetConfigRoute } from './widget-config.js';
 
@@ -263,6 +263,7 @@ wss.on('connection', (ws) => {
       case 'store.set':
         if (store.set(m.key, m.value)) {
           for (const c of clients) if (c !== ws) send(c, { t: 'store', key: m.key, value: m.value });
+          if (m.key === 'settings') decide.setPollMinutes(pollMinutesFrom(m.value)); // the waiting-on-you sheet's refresh pace
         }
         break;
       case 'calendar.refresh': calendar.refresh(); break;
@@ -451,6 +452,7 @@ server.listen(cfg.port, '127.0.0.1', () => {
   notifs.start();
   calendar.start();
   pulse.start();
+  decide.setPollMinutes(pollMinutesFrom(store.data.settings));
   decide.start();
   llm.start();
   if (enrichLlm !== llm) enrichLlm.start();

@@ -5,7 +5,7 @@
  * nothing. The bar visualizer is driven by WE's audio spectrum (HUD.audio).
  */
 HUD.media = (function () {
-  const { $ } = HUD;
+  const { $, h } = HUD;
   const state = { title: '', artist: '', app: '', playing: false, position: 0, duration: 0, at: 0 };
   let sourceId = '';            // session the companion is following; sent with commands so they hit what is shown
   let sources = [];             // every media session: [{id, app, title, artist, status}]
@@ -53,10 +53,19 @@ HUD.media = (function () {
     $('#media-bg').style.backgroundImage = src ? `url("${src}")` : '';
   }
 
+  /**
+   * Takes the companion's now-playing message: the followed session, the session list, and the
+   * preferred source app followed when it is there.
+   *
+   * @param {?{active?: boolean, id?: string, title?: string, artist?: string, app?: string, status?: string,
+   *   position?: number, duration?: number, sources?: Array<{id: string, app: string}>}} np - the message; null for none
+   * @returns {void}
+   */
   function fromCompanion(np) {
     companionActive = !!(np && np.active && np.title);
     sourceId = (np && np.active && np.id) || '';
     sources = (np && Array.isArray(np.sources)) ? np.sources : [];
+    followPreferred();
     if (!np || !np.active) {
       Object.assign(state, { title: '', artist: '', app: '', playing: false, position: 0, duration: 0 });
       setArt('');
@@ -106,10 +115,95 @@ HUD.media = (function () {
     }
   }
 
+  // ---------------------------------------------------------------- preferred source
+  let pinnedId = ''; // the session this widget pinned for the preferred app; '' while automatic
+
+  /**
+   * Reads the sheet's preferred source app.
+   *
+   * @returns {string} lower case; '' for the automatic pick
+   */
+  const preferred = () => String(HUD.props.media_source || '').trim().toLowerCase();
+
+  /**
+   * Follows the session of the preferred source app when one is there; with no preference, hands
+   * a session this widget pinned back to the automatic pick. Sends nothing when nothing changes.
+   *
+   * @returns {void}
+   */
+  function followPreferred() {
+    const want = preferred();
+    if (!want) {
+      if (pinnedId) { pinnedId = ''; follow(''); }
+      return;
+    }
+    const match = sources.find(/** @param {{app: string}} s - one session @returns {boolean} true for the preferred app */ (s) => appName(s.app).toLowerCase().includes(want));
+    if (!match || match.id === pinnedId) return;
+    pinnedId = match.id;
+    follow(match.id);
+  }
+
+  /**
+   * Pins the HUD to a media session by id, or returns it to the automatic newest-playing pick.
+   *
+   * @param {string} [id] - the session id; empty for the automatic pick
+   * @returns {void}
+   * @example
+   * HUD.media.follow('s2');
+   */
+  function follow(id) {
+    HUD.send(id ? { t: 'media.follow', id } : { t: 'media.follow' });
+  }
+
+  /**
+   * Describes now playing for the sheet's status line: the source app and what it is doing.
+   *
+   * @returns {{state: 'ok'|'off', text: string}} off while the companion is offline and wallpaper engine feeds nothing
+   */
+  function status() {
+    const others = sources.length > 1 ? `; ${sources.length} media sessions open` : '';
+    if (state.title && state.app) return { state: 'ok', text: `${state.app}: ${state.playing ? 'playing' : 'paused'}${others}` };
+    if (state.title) return { state: 'ok', text: `Wallpaper Engine media feed: ${state.playing ? 'playing' : 'paused'}` };
+    if (!HUD.isConnected()) return { state: 'off', text: 'Companion offline: now playing reads media sessions through it' };
+    return { state: 'ok', text: `Nothing playing${others}` };
+  }
+
+  /**
+   * Fills the sheet's own area: one button per open media session's app, to prefer it.
+   *
+   * @param {HTMLElement} el - the sheet's custom area
+   * @returns {void}
+   */
+  function renderSheet(el) {
+    const apps = [...new Set(sources.map(/** @param {{app: string}} s - one session @returns {string} its app name */ (s) => appName(s.app)).filter(Boolean))];
+    if (!apps.length) { el.replaceChildren(); return; }
+    const want = preferred();
+    /**
+     * Builds one choice button.
+     *
+     * @param {string} label - the visible text
+     * @param {boolean} on - true marks the current choice
+     * @param {() => void} pick - what a click does
+     * @returns {HTMLElement} the button
+     */
+    const choice = (label, on, pick) => h('button', { class: `bar-btn settings-recent-btn no-drag${on ? ' active' : ''}`, onclick: /** @returns {void} picks, then redraws */ () => { pick(); renderSheet(el); } }, label);
+    el.replaceChildren(h('div', { class: 'settings-recent' },
+      h('span', { class: 'settings-recent-label' }, 'Prefer'),
+      choice('Automatic', !want, /** @returns {void} drops the preference */ () => HUD.settings.reset('media_source')),
+      ...apps.map(/** @param {string} app - one app @returns {HTMLElement} its button */ (app) => choice(app, !!want && app.toLowerCase().includes(want), /** @returns {void} prefers it */ () => HUD.settings.set('media_source', app)))));
+  }
+
+  /**
+   * Applies the look settings: panel or overlay style, and whether the artwork shows.
+   *
+   * @param {Record<string, unknown>} p - the effective props
+   * @returns {void}
+   */
   function applyStyle(p) {
     const panel = !!p.media_panel;
     style = panel ? 'panel' : 'overlay';
     const el = $('#w-media');
+    el.classList.toggle('no-art', p.media_show_art === false);
     el.classList.toggle('panel', panel);
     el.classList.toggle('overlay', !panel);
     el.classList.toggle('frameless', !panel);
@@ -120,6 +214,24 @@ HUD.media = (function () {
     requestAnimationFrame(fit);
   }
 
+  // the settings sheet (widgets.js): the style property (a wallpaper engine one, kept in SCHEMA),
+  // whether the artwork shows, and which app to follow when several play
+  HUD.widgets.register('media', {
+    title: 'Now playing',
+    settings: [
+      'media_panel',
+      { key: 'media_show_art', text: 'Show artwork', type: 'bool', value: true },
+      { key: 'media_source', text: 'Preferred source app (empty = newest playing)', type: 'textinput', value: '', placeholder: 'e.g. Spotify' },
+    ],
+    status,
+    render: renderSheet,
+  });
+
+  /**
+   * Wires the controls, the seek bar, the companion and wallpaper engine feeds, and the settings.
+   *
+   * @returns {void}
+   */
   function start() {
     $('#w-media').addEventListener('click', (e) => {
       const action = e.target.closest('[data-media]')?.dataset.media;
@@ -163,6 +275,7 @@ HUD.media = (function () {
     }
     new ResizeObserver(fit).observe($('#w-media'));
     HUD.onProps(applyStyle);
+    HUD.onProps(/** @param {Record<string, unknown>} p - the props @param {string[]} changed - keys that moved @returns {void} */ (p, changed) => { if (changed.includes('media_source')) followPreferred(); });
     renderMeta();
     setInterval(renderProgress, 500);
     requestAnimationFrame(drawViz);
@@ -171,7 +284,6 @@ HUD.media = (function () {
   return {
     start, isPlaying: () => state.playing, app: () => state.app,
     sources: () => sources.slice(), sourceId: () => sourceId,
-    // pin the HUD to a source by id; no id returns to the automatic newest-playing pick
-    follow: (id) => HUD.send(id ? { t: 'media.follow', id } : { t: 'media.follow' }),
+    follow,
   };
 })();

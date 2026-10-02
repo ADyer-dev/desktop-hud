@@ -1,8 +1,9 @@
-// waiting-on-you panel feed (issue #10): polls airhub's GET /api/decisions every 5 minutes
-// (decisions change slowly), validates the answer at this boundary, keeps the count and the 3
-// oldest items, and emits them for server.js to broadcast as { t: 'decide', online, count, items }.
-// airhub being down is normal: the outage is logged once, the poll keeps its 5-minute pace, and the
-// panel shows "airhub offline" over the last good answer. loopback reads need no login.
+// waiting-on-you panel feed (issue #10): polls airhub's GET /api/decisions every 5 minutes by
+// default (decisions change slowly; the widget's sheet sets 1..60 through the settings store, see
+// pollMinutesFrom), validates the answer at this boundary, keeps the count and the 6 oldest items,
+// and emits them for server.js to broadcast as { t: 'decide', online, count, items, checkedAt }.
+// airhub being down is normal: the outage is logged once, the poll keeps its pace, and the panel
+// shows "airhub offline" over the last good answer and its age. loopback reads need no login.
 //   tests: node --test companion/src/decide.test.mjs
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
@@ -13,8 +14,13 @@ export const PAGE_URL = 'https://hub.isru.dev/decide.html';
 /** How often the feed asks airhub, in ms. */
 export const POLL_MS = 5 * 60 * 1000;
 
-// the oldest item plus the next 2 titles
-const KEEP = 3;
+/** The poll pace bounds the sheet setting is clamped to, in minutes. */
+const POLL_MIN_MINUTES = 1;
+const POLL_MAX_MINUTES = 60;
+const DEFAULT_MINUTES = POLL_MS / 60000;
+
+// the oldest item plus up to 5 next titles (the sheet's "titles" setting picks how many show)
+const KEEP = 6;
 const TEXT_MAX = 300;
 const FETCH_TIMEOUT_MS = 10_000;
 // an answer larger than this is not airhub talking
@@ -23,9 +29,23 @@ const BODY_MAX = 4 * 1024 * 1024;
 /**
  * @typedef {{repo: string, number: number|null, title: string, question: string, recommendation: string, kind: string, createdAt: number|null}} Decision
  * createdAt in epoch ms, null when airhub sent no parsable date
- * @typedef {{online: boolean, count: number, items: Decision[]}} DecideView
- * @typedef {{fetchJson?: (url: string) => Promise<unknown>, setTimeout?: (fn: () => void, ms: number) => unknown, clearTimeout?: (t: unknown) => void, spawn?: import('./airhub.js').SpawnFn}} DecideDeps
+ * @typedef {{online: boolean, count: number, items: Decision[], checkedAt: number|null}} DecideView
+ * checkedAt: when airhub last gave a good answer, epoch ms; null before the first one
+ * @typedef {{fetchJson?: (url: string) => Promise<unknown>, setTimeout?: (fn: () => void, ms: number) => unknown, clearTimeout?: (t: unknown) => void, spawn?: import('./airhub.js').SpawnFn, now?: () => number}} DecideDeps
  */
+
+/**
+ * Reads the poll pace the waiting-on-you sheet saved in the settings store.
+ *
+ * @param {unknown} settings - the store's `settings` value (the HUD's overrides)
+ * @returns {number} decide_refresh_minutes when it is a finite number, otherwise the 5-minute default
+ * @example
+ * feed.setPollMinutes(pollMinutesFrom(store.data.settings));
+ */
+export function pollMinutesFrom(settings) {
+  const v = settings && typeof settings === 'object' ? /** @type {Record<string, unknown>} */ (settings).decide_refresh_minutes : undefined;
+  return typeof v === 'number' && Number.isFinite(v) ? v : DEFAULT_MINUTES;
+}
 
 /**
  * Tells whether a value is a plain object (not null, not an array).
@@ -78,7 +98,7 @@ const oldestFirst = (a, b) => (a.createdAt ?? Infinity) - (b.createdAt ?? Infini
  * Validates a GET /api/decisions answer at the companion boundary.
  *
  * @param {unknown} raw - the parsed JSON answer
- * @returns {{count: number, items: Decision[]}|null} the count of valid items and the 3 oldest,
+ * @returns {{count: number, items: Decision[]}|null} the count of valid items and the 6 oldest,
  * oldest first; null when the answer has no decisions array
  * @example
  * const v = validateDecisions(await fetchJson(url));
@@ -143,11 +163,14 @@ export class DecideFeed extends EventEmitter {
   constructor(cfg, log, deps = {}) {
     super();
     this.log = log;
-    this.deps = { fetchJson, setTimeout, clearTimeout, spawn, ...deps };
+    this.deps = { fetchJson, setTimeout, clearTimeout, spawn, now: Date.now, ...deps };
     this.online = false;
     this.count = 0;
     /** @type {Decision[]} */
     this.items = [];
+    /** @type {number|null} */
+    this.checkedAt = null;
+    this.pollMs = POLL_MS;
     this.timer = null;
     this.running = false;
     this.offlineLogged = false;
@@ -157,14 +180,32 @@ export class DecideFeed extends EventEmitter {
   }
 
   /**
-   * Returns what the page needs: the online flag, the count and the 3 oldest items.
+   * Returns what the page needs: the online flag, the count, the 6 oldest items and the check time.
    *
-   * @returns {DecideView} the latest view; count and items keep the last good answer while offline
+   * @returns {DecideView} the latest view; count, items and checkedAt keep the last good answer while offline
    * @example
    * send(ws, { t: 'state', decide: decide.view() });
    */
   view() {
-    return { online: this.online, count: this.count, items: this.items };
+    return { online: this.online, count: this.count, items: this.items, checkedAt: this.checkedAt };
+  }
+
+  /**
+   * Sets how often airhub is asked; a running feed replaces its pending poll at once.
+   *
+   * @param {unknown} minutes - the pace from the sheet; clamped to 1..60, anything not a finite number means 5
+   * @returns {void}
+   * @example
+   * decide.setPollMinutes(pollMinutesFrom(store.data.settings));
+   */
+  setPollMinutes(minutes) {
+    const m = typeof minutes === 'number' && Number.isFinite(minutes) ? Math.min(POLL_MAX_MINUTES, Math.max(POLL_MIN_MINUTES, Math.round(minutes))) : DEFAULT_MINUTES;
+    const ms = m * 60000;
+    if (ms === this.pollMs) return;
+    this.pollMs = ms;
+    if (!this.running || this.timer === null) return;
+    this.deps.clearTimeout(this.timer);
+    this.#schedule();
   }
 
   /**
@@ -222,29 +263,38 @@ export class DecideFeed extends EventEmitter {
       this.#offline(e instanceof Error ? e.message : String(e));
     }
     if (!this.running) return;
+    this.#schedule();
+  }
+
+  /**
+   * Schedules the next poll at the current pace.
+   *
+   * @returns {void}
+   */
+  #schedule() {
     /**
      * Runs the next poll.
      *
      * @returns {Promise<void>} settles once that poll is applied
      */
     const next = () => this.#poll();
-    this.timer = this.deps.setTimeout(next, POLL_MS);
+    this.timer = this.deps.setTimeout(next, this.pollMs);
   }
 
   /**
-   * Takes a good answer and emits the view when anything changed.
+   * Takes a good answer and emits the view, so the page always knows when airhub last answered.
    *
    * @param {{count: number, items: Decision[]}} v - the validated answer
    * @returns {void}
    */
   #apply(v) {
-    const before = JSON.stringify(this.view());
     if (!this.online) this.log(`decide: airhub connected (${v.count} waiting)`);
     this.online = true;
     this.offlineLogged = false;
     this.count = v.count;
     this.items = v.items;
-    if (JSON.stringify(this.view()) !== before) this.emit('changed', this.view());
+    this.checkedAt = this.deps.now();
+    this.emit('changed', this.view());
   }
 
   /**
@@ -257,7 +307,7 @@ export class DecideFeed extends EventEmitter {
     const announce = this.online || !this.offlineLogged;
     this.online = false;
     if (!this.offlineLogged) {
-      this.log(`decide: airhub offline (${reason}), polling quietly every 5 min`);
+      this.log(`decide: airhub offline (${reason}), polling quietly every ${this.pollMs / 60000} min`);
       this.offlineLogged = true;
     }
     if (announce) this.emit('changed', this.view());

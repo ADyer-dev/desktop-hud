@@ -190,6 +190,12 @@ export async function open({ state = {}, handlers = {}, viewport = { width: 1920
     base, sent, errors, evaluate, waitFor,
     // sends a message to the page as the companion would (broadcasts, relayed keys)
     push(msg) { for (const ws of sockets) ws.send(JSON.stringify(msg)); return sleep(30); },
+    /**
+     * Drops the page's companion socket the way a companion restart would; the page reconnects by itself.
+     *
+     * @returns {Promise<void>} resolves once the sockets are closed
+     */
+    drop() { for (const ws of sockets) ws.terminate(); return sleep(30); },
     // a key the way the native helper relays it while a widget has the keyboard
     key(vk, mods = {}) { return hud.push({ t: 'key', vk, ch: mods.ch || '', shift: !!mods.shift, ctrl: !!mods.ctrl, alt: !!mods.alt }); },
     async click(selector) {

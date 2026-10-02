@@ -42,10 +42,71 @@ HUD.notifications = (function () {
     syncIcon();
   }
 
+  /**
+   * Reads the sheet's mute list: app names, compared without case.
+   *
+   * @returns {Set<string>} lower-case app names; empty when nothing is muted
+   */
+  function muted() {
+    return new Set(String(HUD.props.notif_mute || '').split(',').map(/** @param {string} s - one name @returns {string} it, trimmed and lower case */ (s) => s.trim().toLowerCase()).filter(Boolean));
+  }
+
+  /**
+   * Mutes or unmutes one app through the sheet's mute list.
+   *
+   * @param {string} app - the app name as the list shows it
+   * @param {boolean} on - true mutes it
+   * @returns {void}
+   */
+  function setMuted(app, on) {
+    const names = String(HUD.props.notif_mute || '').split(',').map(/** @param {string} s - one name @returns {string} it, trimmed */ (s) => s.trim()).filter(Boolean);
+    const rest = names.filter(/** @param {string} s - one name @returns {boolean} true for another app */ (s) => s.toLowerCase() !== app.toLowerCase());
+    const next = on ? [...rest, app] : rest;
+    if (next.length) HUD.settings.set('notif_mute', next.join(', ')); else HUD.settings.reset('notif_mute');
+  }
+
+  /**
+   * Fills the sheet's own area: one mute toggle per app in the list.
+   *
+   * @param {HTMLElement} el - the sheet's custom area
+   * @returns {void}
+   */
+  function renderSheet(el) {
+    const apps = [...new Set(items.map(/** @param {{app: string}} n - one notification @returns {string} its app */ (n) => n.app).filter(Boolean))].sort();
+    if (!apps.length) { el.replaceChildren(); return; }
+    const off = muted();
+    el.replaceChildren(h('div', { class: 'settings-recent' },
+      h('span', { class: 'settings-recent-label' }, 'Mute'),
+      ...apps.map(/** @param {string} app - one app @returns {HTMLElement} its toggle */ (app) => h('button', {
+        class: `bar-btn settings-recent-btn no-drag${off.has(app.toLowerCase()) ? ' active' : ''}`,
+        title: off.has(app.toLowerCase()) ? `${app} is muted: click to show it again` : `Hide ${app} notifications`,
+        onclick: /** @returns {void} toggles the app, then redraws the toggles */ () => { setMuted(app, !muted().has(app.toLowerCase())); renderSheet(el); },
+      }, app))));
+  }
+
+  /**
+   * Describes the notification feed for the sheet's status line.
+   *
+   * @returns {{state: 'ok'|'off', text: string}} off while the companion is offline
+   */
+  function status() {
+    if (!HUD.isConnected()) return { state: 'off', text: 'Companion offline: no new notifications until it is back' };
+    const fresh = items.filter(/** @param {{time: number}} n - one notification @returns {boolean} true when not cleared */ (n) => n.time > clearedAt);
+    const off = muted();
+    const hidden = fresh.filter(/** @param {{app: string}} n - one notification @returns {boolean} true when its app is muted */ (n) => off.has(n.app.toLowerCase())).length;
+    return { state: 'ok', text: `${shown().length} shown${hidden ? `, ${hidden} muted` : ''}; the companion reads Windows notifications every few seconds` };
+  }
+
   // the widget menu's Minimize / Restore (widgets.js) collapses to this widget's own bell, so it
-  // never gets a second round button
+  // never gets a second round button. the sheet: a mute list and how many show
   HUD.widgets.register('notifications', {
     title: 'Notifications',
+    settings: [
+      { key: 'notif_mute', text: 'Muted apps (comma separated)', type: 'textinput', value: '', placeholder: 'e.g. Discord, Edge' },
+      { key: 'notif_max', text: 'Most shown', type: 'slider', min: 1, max: 30, value: 30 },
+    ],
+    status,
+    render: renderSheet,
     minimize: (on) => setExpanded(!on),
     minimized: () => !expanded,
   });
@@ -62,7 +123,40 @@ HUD.notifications = (function () {
     if (!r || !r.ok) { row.classList.add('nope'); setTimeout(() => row.classList.remove('nope'), 500); }
   }
 
-  const shown = () => items.filter((n) => n.time > clearedAt);
+  /**
+   * Lists the notifications the panel shows: not cleared, not from a muted app, at most notif_max.
+   *
+   * @returns {Array<{id: string, app: string, title: string, body: string, time: number, deep: boolean}>} newest first
+   */
+  function shown() {
+    const off = muted();
+    const max = Math.max(1, Math.round(Number(HUD.props.notif_max) || 30));
+    return items.filter(/** @param {{time: number, app: string}} n - one notification @returns {boolean} true when it shows */ (n) => n.time > clearedAt && !off.has(String(n.app).toLowerCase())).slice(0, max);
+  }
+
+  /**
+   * Clears the list and offers Undo in a toast; Undo puts the previous clear time back.
+   *
+   * @returns {void}
+   */
+  function clearAll() {
+    const prev = clearedAt;
+    setClearedAt(Date.now());
+    HUD.toast('Notifications cleared', { undo: /** @returns {void} brings the cleared notifications back */ () => setClearedAt(prev) });
+  }
+
+  /**
+   * Sets the clear time, saves it in the companion store and redraws.
+   *
+   * @param {number} at - epoch ms; notifications at or before it are hidden
+   * @returns {void}
+   */
+  function setClearedAt(at) {
+    clearedAt = at;
+    HUD.send({ t: 'store.set', key: 'notifClearedAt', value: clearedAt });
+    render();
+  }
+
   function select(id) {
     selId = id;
     for (const row of $('#notif-list').children) {
@@ -80,10 +174,15 @@ HUD.notifications = (function () {
     return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   }
 
+  /**
+   * Draws the list, the count and the bell's dot from the notifications that show.
+   *
+   * @returns {void}
+   */
   function render() {
     const list = $('#notif-list');
     list.textContent = '';
-    const visible = items.filter((n) => n.time > clearedAt);
+    const visible = shown();
     for (const n of visible) {
       const fresh = !firstRender && !seen.has(n.id);
       seen.add(n.id);
@@ -104,15 +203,19 @@ HUD.notifications = (function () {
     syncIcon();
   }
 
+  /**
+   * Wires the bell, Clear, the sheet settings, the keyboard and the companion messages.
+   *
+   * @returns {void}
+   */
   function start() {
     // the bell expands in place, the bar's minus collapses back to it (the bell also moves the
     // window when dragged; windows.js swallows the click after a drag)
     $('#notif-icon').addEventListener('click', () => setExpanded(true));
     $('#notif-collapse').addEventListener('click', () => setExpanded(false));
-    $('#notif-clear').addEventListener('click', () => {
-      clearedAt = Date.now();
-      HUD.send({ t: 'store.set', key: 'notifClearedAt', value: clearedAt });
-      render();
+    $('#notif-clear').addEventListener('click', clearAll);
+    HUD.onProps(/** @param {Record<string, unknown>} p - the props @param {string[]} changed - keys that moved @returns {void} */ (p, changed) => {
+      if (changed.includes('notif_mute') || changed.includes('notif_max')) render();
     });
     // keyboard: ctrl+` reaches the widget, up/down pick a notification, pgup/pgdn page the
     // list, enter opens it

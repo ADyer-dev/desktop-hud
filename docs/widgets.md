@@ -44,6 +44,8 @@ You can call `register` again: each call merges over the earlier ones. A window 
 
 Both kinds save through `HUD.settings` (the companion store), in the same way as the global panel.
 
+The companion reads 1 sheet setting itself: `decide_refresh_minutes` (Waiting on you) sets how often it polls airhub, 1 to 60 minutes. It applies a change at once (`pollMinutesFrom` in `companion/src/decide.js`).
+
 ## Other calls
 
 | Call | What it does |
@@ -53,6 +55,7 @@ Both kinds save through `HUD.settings` (the companion store), in the same way as
 | `HUD.widgets.owner(key)` | Returns the name of the widget whose sheet has that setting. |
 | `HUD.widgets.fieldsOf(name)` | Returns the widget's settings entries. |
 | `HUD.widgets.statusOf(name)` | Returns the widget's status. |
+| `HUD.widgets.ago(at)` | Returns `just now`, `14m ago`, `3h ago` or `2d ago` for an epoch-ms time, for status lines. |
 | `HUD.widgets.minimize(name, on?)` / `isMinimized(name)` | Minimizes or restores the widget, or tells its state. |
 | `HUD.widgets.hide(name)` | Turns off `showKey` and shows a toast with Undo. |
 | `HUD.widgets.openMenu(name, x, y)` / `closeMenu()` | Opens or closes the menu. |

@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { DecideFeed, validateDecisions, decisionsUrl, fetchJson, PAGE_URL, POLL_MS } from './decide.js';
+import { DecideFeed, validateDecisions, decisionsUrl, fetchJson, pollMinutesFrom, PAGE_URL, POLL_MS } from './decide.js';
 
 /**
  * Builds one decision in the live GET /api/decisions shape (2026-10-01).
@@ -35,10 +35,11 @@ const LIVE = {
  * queue, a spawn that records calls and a log that collects lines.
  *
  * @param {{url?: string}} [cfg] - the airhub config block
- * @returns {{feed: DecideFeed, answers: Array<unknown>, fetched: string[], timers: Array<{fn: () => void, ms: number}>, logs: string[], spawned: Array<{cmd: string, args: string[]}>, changes: object[]}} the feed and its recorders
+ * @returns {{feed: DecideFeed, answers: Array<unknown>, fetched: string[], timers: Array<{fn: () => void, ms: number, cleared: boolean}>, logs: string[], spawned: Array<{cmd: string, args: string[]}>, changes: object[], clock: {now: number}}} the feed and its recorders; clock.now is the fake time
  */
 function rig(cfg = { url: 'http://127.0.0.1:8790' }) {
   const answers = [], fetched = [], timers = [], logs = [], spawned = [], changes = [];
+  const clock = { now: 1_000_000 };
   const feed = new DecideFeed(cfg, (l) => logs.push(l), {
     fetchJson: async (url) => {
       fetched.push(url);
@@ -46,18 +47,22 @@ function rig(cfg = { url: 'http://127.0.0.1:8790' }) {
       if (a instanceof Error) throw a;
       return a;
     },
-    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
-    clearTimeout: () => {},
+    setTimeout: (fn, ms) => { const t = { fn, ms, cleared: false }; timers.push(t); return t; },
+    clearTimeout: (t) => { if (t) t.cleared = true; },
     spawn: (cmd, args) => { spawned.push({ cmd, args }); return { unref() {} }; },
+    now: () => clock.now,
   });
   feed.on('changed', (v) => changes.push(v));
-  return { feed, answers, fetched, timers, logs, spawned, changes };
+  return { feed, answers, fetched, timers, logs, spawned, changes, clock };
 }
 
-test('validateDecisions counts every item and keeps the 3 oldest, oldest first', () => {
+test('validateDecisions counts every item and keeps up to 6 oldest, oldest first', () => {
+  const many = { decisions: Array.from({ length: 9 }, (_, i) => item(100 + i, `2026-09-0${i + 1}T00:00:00Z`)) };
+  assert.deepEqual(validateDecisions(many).items.map((d) => d.number), [100, 101, 102, 103, 104, 105]);
+  assert.equal(validateDecisions(many).count, 9);
   const v = validateDecisions(LIVE);
   assert.equal(v.count, 4);
-  assert.deepEqual(v.items.map((d) => d.number), [3, 10, 11]);
+  assert.deepEqual(v.items.map((d) => d.number), [3, 10, 11, 28]);
   assert.equal(v.items[0].question, 'move spawn caps to the managed-settings tier on both machines');
   assert.equal(v.items[0].recommendation, '');
   assert.equal(v.items[0].repo, 'claude-code-config');
@@ -113,8 +118,57 @@ test('start polls at once, goes online, and polls again every 5 minutes', async 
   answers.push(LIVE);
   await timers.at(-1).fn();
   assert.equal(fetched.length, 2);
-  assert.equal(changes.length, 1, 'an unchanged answer emits nothing');
+  assert.equal(changes.length, 2, 'every good answer is emitted, so the panel knows when airhub was last checked');
   assert.equal(timers.at(-1).ms, POLL_MS);
+});
+
+test('the view carries when airhub last answered, and keeps it through an outage', async () => {
+  const { feed, answers, timers, clock } = rig();
+  assert.equal(feed.view().checkedAt, null);
+  answers.push(LIVE);
+  await feed.start();
+  assert.equal(feed.view().checkedAt, 1_000_000);
+  clock.now = 1_300_000;
+  answers.push(new Error('ECONNREFUSED'));
+  await timers.at(-1).fn();
+  assert.equal(feed.view().online, false);
+  assert.equal(feed.view().checkedAt, 1_000_000);
+});
+
+test('setPollMinutes changes the pace at once, clamped to 1..60; junk restores 5 minutes', async () => {
+  const { feed, answers, timers } = rig();
+  answers.push(LIVE);
+  await feed.start();
+  const first = timers.at(-1);
+  feed.setPollMinutes(15);
+  assert.equal(first.cleared, true, 'the pending poll is replaced');
+  assert.equal(timers.at(-1).ms, 15 * 60 * 1000);
+  feed.setPollMinutes(500);
+  assert.equal(timers.at(-1).ms, 60 * 60 * 1000);
+  feed.setPollMinutes(0);
+  assert.equal(timers.at(-1).ms, 60 * 1000);
+  feed.setPollMinutes('x');
+  assert.equal(timers.at(-1).ms, POLL_MS);
+  const count = timers.length;
+  feed.setPollMinutes(5);
+  assert.equal(timers.length, count, 'an unchanged pace leaves the pending poll alone');
+});
+
+test('setPollMinutes before start only sets the pace', async () => {
+  const { feed, answers, timers, fetched } = rig();
+  feed.setPollMinutes(10);
+  assert.equal(timers.length, 0);
+  answers.push(LIVE);
+  await feed.start();
+  assert.equal(fetched.length, 1);
+  assert.equal(timers.at(-1).ms, 10 * 60 * 1000);
+});
+
+test('pollMinutesFrom reads the waiting-on-you sheet setting from the settings store', () => {
+  assert.equal(pollMinutesFrom({ decide_refresh_minutes: 12 }), 12);
+  assert.equal(pollMinutesFrom({}), 5);
+  assert.equal(pollMinutesFrom(null), 5);
+  assert.equal(pollMinutesFrom({ decide_refresh_minutes: '7' }), 5);
 });
 
 test('a changed answer is emitted', async () => {

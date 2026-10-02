@@ -195,6 +195,24 @@ HUD.widgets = (function () {
     }
   }
 
+  /**
+   * Says how long ago something happened, for status lines and stale-data notes.
+   *
+   * @param {unknown} at - when, epoch ms
+   * @param {number} [now] - the current time, epoch ms
+   * @returns {string} "just now", "14m ago", "3h ago" or "2d ago"; '' when at is not a finite number
+   * @example
+   * HUD.widgets.ago(Date.now() - 14 * 60000); // '14m ago'
+   */
+  function ago(at, now = Date.now()) {
+    if (typeof at !== 'number' || !Number.isFinite(at)) return '';
+    const m = Math.floor(Math.max(0, now - at) / 60000);
+    if (m < 1) return 'just now';
+    if (m < 60) return `${m}m ago`;
+    if (m < 1440) return `${Math.floor(m / 60)}h ago`;
+    return `${Math.floor(m / 1440)}d ago`;
+  }
+
   // ---------------------------------------------------------------- actions
 
   /**
@@ -628,5 +646,5 @@ HUD.widgets = (function () {
     addEventListener('blur', /** @returns {void} the page lost focus: no menu left hanging */ () => closeMenu(false));
   }
 
-  return { register, get, list, owner, fieldsOf, statusOf, isMinimized, minimize, hide, openMenu, closeMenu, openSheet, closeSheet, readConfig, writeConfig, ICONS, start };
+  return { register, get, list, owner, fieldsOf, statusOf, ago, isMinimized, minimize, hide, openMenu, closeMenu, openSheet, closeSheet, readConfig, writeConfig, ICONS, start };
 })();
