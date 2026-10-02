@@ -1,0 +1,101 @@
+# Widgets: registry, menu, minimize, settings sheet, toasts
+
+Every HUD window (`<section class="win" data-win="<name>" id="w-<name>">`) is a widget. Each widget gets these features without extra code:
+
+- A minimize control. Framed windows show `−` in the bar. A window without a bar (the clock), or a window whose style hides the bar (now playing as an overlay), shows a small round `−` when you point at it.
+- A minimized widget becomes a round icon button, like the notifications bell. A click restores it. A drag moves it. The layout store saves the state as `layout._min = { <name>: true }`.
+- A right-click menu with 4 items: `Settings…`, `Minimize` (or `Restore`), `Reset position` and `Hide widget`. A right-click on a widget never opens the Windows desktop menu.
+- A settings sheet. The sheet shows a status line first, then the widget's own settings, then content that the widget draws itself.
+
+The settings cog (`#w-settings`) is not a widget.
+
+Code: `wallpaper/js/widgets.js`, `wallpaper/js/toast.js`, `wallpaper/js/windows.js` (minimize state), `companion/src/widget-config.js`.
+
+## Register a widget
+
+Call `register` from the widget's own file, when the file loads. Do not call it from `start()`, because the global settings panel reads the registry when it builds.
+
+```js
+HUD.widgets.register('clock', {
+  title: 'Clock',                        // menu title and sheet title
+  icon: HUD.widgets.ICONS.clock,         // svg path data, 24 px grid, stroked
+  settings: ['clock_24h', 'clock_seconds'],
+  status: () => ({ state: 'ok', text: 'Local time, Europe/Berlin' }),
+  render(el) { /* optional: fill the sheet's own area; runs each time the sheet opens */ },
+});
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `title` | `BUILTIN` title, or the `.win-title` text | The name in the menu and in the sheet. |
+| `icon` | `ICONS[name]`, or a generic square | The glyph on the minimized button. |
+| `settings` | `[]` | Entries for the sheet. See [Settings entries](#settings-entries). |
+| `status()` | Companion connected or offline | Returns `{ state: 'ok' \| 'warn' \| 'off', text }`. The sheet calls it 1 time per second while it is open. |
+| `render(el)` | none | Fills the sheet's custom area, for example a calendar accounts editor. |
+| `minimize(on)` + `minimized()` | `HUD.windows` round button | Use these when a widget collapses its own way. Notifications collapses to its bell, so it gets no second button. |
+| `showKey` | `show_<name>` | The setting that `Hide widget` turns off. |
+
+You can call `register` again: each call merges over the earlier ones. A window with no registration still gets a widget, and its title comes from its bar. `BUILTIN` in `widgets.js` names the shipped widgets, `decide` included.
+
+## Settings entries
+
+- **A string** is a key in the `SCHEMA` of `settings.js`. Use a string for a setting that is also a Wallpaper Engine property. The entry stays in `SCHEMA`, so `tools/check-props.mjs` still checks it against `project.json`. The global panel does not show that row. The row is in the widget's sheet.
+- **An object** is a HUD-only setting, with the same shape as a `SCHEMA` entry (`{ key, text, type, value, ... }`). The registry defines its default. A Wallpaper Engine property never uses an object entry.
+
+Both kinds save through `HUD.settings` (the companion store), in the same way as the global panel.
+
+## Other calls
+
+| Call | What it does |
+|---|---|
+| `HUD.widgets.get(name)` | Returns the widget's definition. |
+| `HUD.widgets.list()` | Returns the definitions of all widgets. |
+| `HUD.widgets.owner(key)` | Returns the name of the widget whose sheet has that setting. |
+| `HUD.widgets.fieldsOf(name)` | Returns the widget's settings entries. |
+| `HUD.widgets.statusOf(name)` | Returns the widget's status. |
+| `HUD.widgets.minimize(name, on?)` / `isMinimized(name)` | Minimizes or restores the widget, or tells its state. |
+| `HUD.widgets.hide(name)` | Turns off `showKey` and shows a toast with Undo. |
+| `HUD.widgets.openMenu(name, x, y)` / `closeMenu()` | Opens or closes the menu. |
+| `HUD.widgets.openSheet(name)` / `closeSheet()` | Opens or closes the sheet. |
+| `await HUD.widgets.readConfig(section)` / `writeConfig(section, values)` | Reads or writes a `config.json` section. See [Companion: per-widget config](#companion-per-widget-config). |
+
+## Keyboard
+
+- **Open the menu:** `Shift+F10` or the context-menu key opens the menu for the widget that has the keyboard. If no widget has the keyboard, the menu opens for the widget you clicked last.
+- **Use the menu:** `↑` and `↓` move. `Home` and `End` go to the first or the last item. `Enter` runs the item. `Esc` closes the menu and gives the keyboard back.
+- **Close the sheet:** `Esc`.
+- **Both key paths work.** In a browser, the keys come as normal key events. In Wallpaper Engine, the helper relays the keys, and `HUD.input.intercept` handles them.
+- **Skip minimized widgets:** `Ctrl+`` does not go to a minimized widget.
+
+## Toasts
+
+```js
+HUD.toast('Calendar hidden', { undo: () => HUD.settings.reset('show_calendar') });
+HUD.toast('Could not save', { kind: 'error', reason: 'companion offline' });
+```
+
+- **Area:** all toasts show in 1 area, `#toasts`, at the bottom centre of the screen. At most 3 show at the same time. When a 4th comes, the oldest goes.
+- **Time on screen:** 5 s for info, 8 s for a toast with Undo, 9 s for an error. `ms` sets a different time. If you point at a toast or tab into it, it stays.
+- **Error toasts:** `kind: 'error'` makes the toast an alert. `reason` adds a second line with the cause.
+- **Keyboard:** the Undo and close buttons are real buttons. In Wallpaper Engine, click a toast first to give it the keyboard. Then `Enter` runs Undo and `Esc` closes the toast.
+- **Reduced motion:** a toast appears with no animation.
+- **Return value:** `HUD.toast` returns `{ close }`. `HUD.toast.clear()` removes all toasts.
+
+## Companion: per-widget config
+
+Some values live in `companion/config.json`, not in the store, for example calendar ICS URLs and the GitHub token. For these values:
+
+```
+GET /widget-config/<section>?token=<companion token>
+PUT /widget-config/<section>?token=<companion token>   (content-type: application/json, body = fields to change)
+```
+
+Both calls return `{ section, values }`.
+
+- **Secrets are write-only.** In a response, a secret field is always `{ set: true | false }`. The companion never sends or logs the value.
+- **A PUT keeps a secret that you do not send.** If the PUT leaves the secret field out, or sends back the masked `{ set }` object, the stored value stays. An empty string or an empty list clears the secret.
+- **Each write is atomic.** The companion writes a temp file and then renames it over `config.json`. Read and write happen in one synchronous step.
+- **Only listed sections and fields are reachable.** `SECTIONS` in `widget-config.js` lists them. Today it lists `calendar` (`icsUrls` secret, `refreshMinutes`) and `github` (`token` secret, `repos`, `labels`, `repoHints`). The companion token is never reachable.
+- **Errors are JSON.** An error response is `{ error }` with status 400, 403, 404, 405, 413, 415 or 500. The error text names fields, never values.
+
+To add a section, add an entry to `SECTIONS`. Mark a field `secret: true` if a stranger could use its value. The companion applies `calendar` changes immediately. It applies other sections at the next restart.

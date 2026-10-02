@@ -94,6 +94,11 @@ test('isEmptySpace: widgets, the dock, the status line and the settings panel ar
   for (const s of ['.win', '#dock', '#status', '#settings']) assert.equal(isEmptySpace(target([s])), false, s);
 });
 
+test('isEmptySpace: hud layers (widget menu, settings sheet, toasts) are not empty space', () => {
+  const { isEmptySpace } = desktopPage('desktop').ctx.HUD.desktopHost;
+  assert.equal(isEmptySpace(target(['.hud-layer'])), false);
+});
+
 test('isEmptySpace: anything outside them is empty space; a target without closest() is not', () => {
   const { isEmptySpace } = desktopPage('desktop').ctx.HUD.desktopHost;
   assert.equal(isEmptySpace(target([])), true);

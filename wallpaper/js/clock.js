@@ -4,6 +4,11 @@ HUD.clock = (function () {
   const pad = (n) => String(n).padStart(2, '0');
   let dayText = '';
 
+  /**
+   * Draws the day name, the date and the time from the clock settings.
+   *
+   * @returns {void}
+   */
   function render() {
     const now = new Date();
     const day = now.toLocaleDateString('en-US', { weekday: 'long' }).toUpperCase();
@@ -14,7 +19,11 @@ HUD.clock = (function () {
     $('#clock-date').textContent = now.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }).replace(',', '');
   }
 
-  // Size the display font from the window box: Anurati glyphs + 0.18em tracking ≈ 1.25em per char.
+  /**
+   * Sizes the display font from the window box: Anurati glyphs + 0.18em tracking ≈ 1.25em per char.
+   *
+   * @returns {void}
+   */
   function fit() {
     const el = $('#w-clock');
     const w = el.clientWidth * 0.94, h = el.clientHeight;
@@ -22,7 +31,11 @@ HUD.clock = (function () {
     el.style.setProperty('--hero-size', `${size.toFixed(1)}px`);
   }
 
-  // Audio-reactive RGB split on the day name, mirroring the background effect.
+  /**
+   * Audio-reactive RGB split on the day name, mirroring the background effect; runs every frame.
+   *
+   * @returns {void}
+   */
   function pulse() {
     requestAnimationFrame(pulse);
     const intensity = Number(props.theme_glitch ?? 25) / 100;
@@ -30,6 +43,32 @@ HUD.clock = (function () {
     $('#w-clock').style.setProperty('--ca', ca.toFixed(2));
   }
 
+  /**
+   * Describes the clock for its settings sheet: it needs nothing but the local time zone.
+   *
+   * @returns {{state: 'ok', text: string}} always ok
+   */
+  function status() {
+    let zone = '';
+    try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { /* no intl zone data */ }
+    return { state: 'ok', text: zone ? `Local time, ${zone}` : 'Local time' };
+  }
+
+  // the worked example of the widget registry (docs/widgets.md): the clock's two settings live in
+  // its sheet, not the global panel. they stay in settings.js SCHEMA because they are wallpaper
+  // engine properties too (project.json parity), so they are listed here by key
+  HUD.widgets.register('clock', {
+    title: 'Clock',
+    icon: HUD.widgets.ICONS.clock,
+    settings: ['clock_24h', 'clock_seconds'],
+    status,
+  });
+
+  /**
+   * Starts the tick, the fit-to-box and the beat effect.
+   *
+   * @returns {void}
+   */
   function start() {
     render();
     setTimeout(function tick() { render(); setTimeout(tick, 1000 - (Date.now() % 1000)); }, 1000 - (Date.now() % 1000));

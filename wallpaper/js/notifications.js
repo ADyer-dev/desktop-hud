@@ -26,6 +26,13 @@ HUD.notifications = (function () {
     if (newest > seenAt) { seenAt = newest; HUD.ui.set('notifSeenAt', seenAt); }
   }
 
+  /**
+   * Opens the panel or collapses it to the bell.
+   *
+   * @param {boolean} on - true opens the panel
+   * @param {boolean} [save] - false when the state came from the store (nothing to save back)
+   * @returns {void}
+   */
   function setExpanded(on, save = true) {
     expanded = on;
     $('#w-notifications').classList.toggle('collapsed', !on);
@@ -34,6 +41,14 @@ HUD.notifications = (function () {
     markSeen();
     syncIcon();
   }
+
+  // the widget menu's Minimize / Restore (widgets.js) collapses to this widget's own bell, so it
+  // never gets a second round button
+  HUD.widgets.register('notifications', {
+    title: 'Notifications',
+    minimize: (on) => setExpanded(!on),
+    minimized: () => !expanded,
+  });
 
   // opens what the notification points at. only the id is sent: the companion maps it to the
   // toast's own deep link (slack, signal: the exact conversation) or, failing that, to the app,
