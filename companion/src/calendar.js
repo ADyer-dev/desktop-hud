@@ -1,6 +1,7 @@
 import ical from 'node-ical';
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { effectiveSources, fetchIcs, isIcsAddress, CalendarFetchError } from './calendar-sources.js';
 
 const DAY = 86400000;
 
@@ -14,11 +15,22 @@ const DAY = 86400000;
 const MEET_URL = /https:\/\/meet\.google\.com\/[A-Za-z0-9][A-Za-z0-9/_-]*(?:\?[A-Za-z0-9=&_.%-]*)?/;
 const MEET_ONLY = new RegExp(`^${MEET_URL.source}$`);
 
-// node-ical stores a property either as a string or as { params, val } when it had parameters
+/**
+ * Reads a node-ical property, stored either as a string or as { params, val } when it had parameters.
+ *
+ * @param {unknown} v - the property
+ * @returns {string} its text; '' when missing
+ */
 const text = (v) => String(v?.val ?? v ?? '');
 
-// the meet link of one occurrence: an overridden instance (src) may carry its own, otherwise
-// the master event's (ev) applies. '' when the event has no google meet.
+/**
+ * Finds the google meet link of one occurrence: an overridden instance (src) may carry its own,
+ * otherwise the master event's (ev) applies.
+ *
+ * @param {Record<string, unknown>} src - the occurrence's own properties (the master, or an override)
+ * @param {Record<string, unknown>} ev - the master event
+ * @returns {string} the meet url; '' when the event has no google meet
+ */
 function meetLink(src, ev) {
   const fields = [src['GOOGLE-CONFERENCE'], ev['GOOGLE-CONFERENCE'], src.location, src.description, ev.description];
   for (const f of fields) {
@@ -28,8 +40,15 @@ function meetLink(src, ev) {
   return '';
 }
 
-// Expands one VEVENT (including RRULE recurrences, EXDATEs and overridden
-// instances) into concrete occurrences inside [from, to).
+/**
+ * Expands one VEVENT (including RRULE recurrences, EXDATEs and overridden instances) into
+ * concrete occurrences inside [from, to).
+ *
+ * @param {Record<string, unknown>} ev - a node-ical VEVENT
+ * @param {Date} from - window start
+ * @param {Date} to - window end (exclusive)
+ * @returns {Array<{id: string, title: string, location: string, start: number, end: number, allDay: boolean, meet: string}>} the occurrences
+ */
 function occurrences(ev, from, to) {
   const durationMs = ev.end ? ev.end - ev.start : (ev.datetype === 'date' ? DAY : 0);
   const allDay = ev.datetype === 'date';
@@ -65,59 +84,210 @@ function occurrences(ev, from, to) {
   return out;
 }
 
+/**
+ * @typedef {import('./calendar-sources.js').CalendarSource} CalendarSource
+ * @typedef {{total: number, enabled: number, lastSync: number, syncing: boolean, errors: Array<{id: string, name: string, error: string}>}} CalendarStatus
+ * @typedef {(url: string, init: object) => Promise<{ok: boolean, status: number, text: () => Promise<string>}>} FetchImpl
+ */
+
+/**
+ * Parses ics text into node-ical's object map.
+ *
+ * @param {string} ics - the calendar text
+ * @returns {Record<string, unknown>} node-ical's components by uid
+ * @throws {CalendarFetchError} when the text is not a readable calendar
+ */
+function parse(ics) {
+  try { return ical.sync.parseICS(ics); } catch {
+    throw new CalendarFetchError('The calendar file could not be read; it may be damaged. Copy the secret address again.');
+  }
+}
+
+/**
+ * Lists the VEVENTs of a parsed calendar that are not cancelled.
+ *
+ * @param {Record<string, unknown>} data - node-ical's components
+ * @returns {Array<Record<string, unknown>>} the events
+ */
+const veventsOf = (data) => Object.values(data).filter((ev) => ev && ev.type === 'VEVENT' && ev.start && ev.status !== 'CANCELLED');
+
 export class Calendar extends EventEmitter {
-  constructor(cfg, log) {
+  /**
+   * Creates the calendar feed.
+   *
+   * @param {{sources?: unknown, icsUrls?: unknown, refreshMinutes: number}} cfg - the calendar section of config.json
+   * @param {(msg: string) => void} log - the companion log; it never receives an address
+   * @param {{fetchImpl?: FetchImpl}} [o] - fetchImpl: the fetch to download with (tests pass a fake)
+   */
+  constructor(cfg, log, { fetchImpl = globalThis.fetch } = {}) {
     super();
     this.cfg = cfg;
     this.log = log;
+    this.fetchImpl = fetchImpl;
     this.events = [];
     this.timer = null;
+    /** @type {Map<string, {ok: boolean, error: string, count: number}>} the last read of each source */
+    this.results = new Map();
+    this.lastSync = 0;
+    this.syncing = false;
+    this.gen = 0; // bumps on reconfigure, so a refresh that outlives its config is dropped
   }
 
+  /**
+   * Lists every source: the saved list, or the old icsUrls migrated.
+   *
+   * @returns {CalendarSource[]} the sources, enabled or not
+   */
+  get sources() { return effectiveSources(this.cfg); }
+
+  /**
+   * Tells whether at least one source is enabled.
+   *
+   * @returns {boolean} true when the widget has something to read
+   */
+  get configured() { return this.sources.some((s) => s.enabled); }
+
+  /**
+   * Starts reading the enabled sources now and every refreshMinutes.
+   *
+   * @returns {void}
+   */
   start() {
-    if (!this.cfg.icsUrls.length) return;
+    if (!this.configured) return;
     this.refresh();
-    this.timer = setInterval(() => this.refresh(), this.cfg.refreshMinutes * 60000);
+    const minutes = Math.max(1, Number(this.cfg.refreshMinutes) || 10);
+    this.timer = setInterval(/** @returns {void} */ () => { this.refresh(); }, minutes * 60000);
   }
 
-  // applies an edited calendar section without a companion restart (a restart would end
-  // every terminal session). no-op when nothing changed; an emptied list clears the widget.
+  /**
+   * Applies an edited calendar section without a companion restart (a restart would end every
+   * terminal session). An emptied list clears the widget.
+   *
+   * @param {{sources?: unknown, icsUrls?: unknown, refreshMinutes: number}} cfg - the new calendar section
+   * @returns {boolean} false when nothing changed
+   */
   reconfigure(cfg) {
     if (JSON.stringify(cfg) === JSON.stringify(this.cfg)) return false;
     this.stop();
     this.cfg = cfg;
-    if (cfg.icsUrls.length) this.start();
-    else { this.events = []; this.emit('changed', this.events); }
+    this.gen++;
+    const ids = new Set(this.sources.map((s) => s.id));
+    for (const id of [...this.results.keys()]) if (!ids.has(id)) this.results.delete(id);
+    if (this.configured) this.start();
+    else {
+      this.events = [];
+      this.results.clear();
+      this.syncing = false;
+      this.emit('changed', this.events);
+      this.emit('status', this.status());
+    }
     return true;
   }
 
+  /**
+   * Reads one source: an http, https or webcal address, or a path to an exported .ics file
+   * (hand-edited config.json only; the sheet accepts addresses).
+   *
+   * @param {string} url - the source's address or path
+   * @returns {Promise<Record<string, unknown>>} node-ical's components
+   * @throws {CalendarFetchError} with a plain-language reason that never quotes the address
+   */
+  async load(url) {
+    if (isIcsAddress(url)) return parse(await fetchIcs(url, { fetchImpl: this.fetchImpl }));
+    try { return await ical.async.parseFile(url); } catch {
+      throw new CalendarFetchError('Could not read the calendar file on this PC. Check that the file still exists.');
+    }
+  }
+
+  /**
+   * Reads every enabled source once, tags each event with its source's id and color, and
+   * announces the events ('changed') and the status ('status').
+   *
+   * @returns {Promise<void>} resolves when every source answered or failed
+   */
   async refresh() {
+    const gen = this.gen;
+    const active = this.sources.filter((s) => s.enabled);
     const now = new Date();
     const from = new Date(now.getFullYear(), now.getMonth() - 1, 1);
     const to = new Date(now.getFullYear(), now.getMonth() + 3, 1);
-    const all = [];
-    for (const url of this.cfg.icsUrls) {
+    this.syncing = true;
+    const reads = await Promise.all(active.map(/** @param {CalendarSource} s - a source @returns {Promise<{s: CalendarSource, events: object[], error: string}>} its events or its error */ async (s) => {
       try {
-        // a published ics link, or a path to an exported .ics file on disk
-        // (icloud and outlook hand out webcal:// links, which are plain https underneath)
-        const src = url.replace(/^webcal:/i, 'https:');
-        const data = /^https?:\/\//i.test(src) ? await ical.async.fromURL(src) : await ical.async.parseFile(src);
-        for (const ev of Object.values(data)) {
-          if (ev.type === 'VEVENT' && ev.start && ev.status !== 'CANCELLED') all.push(...occurrences(ev, from, to));
-        }
+        const evs = veventsOf(await this.load(s.url)).flatMap((ev) => occurrences(ev, from, to));
+        return { s, events: evs.map((e) => ({ ...e, id: `${s.id}/${e.id}`, source: s.id, color: s.color })), error: '' };
       } catch (e) {
-        this.log(`calendar ${url.slice(0, 40)}…: ${e.message}`);
+        const error = e instanceof CalendarFetchError ? e.message : 'Could not read the calendar (see data/companion.log).';
+        this.log(`calendar "${s.name}": ${e instanceof CalendarFetchError ? e.message : (e instanceof Error ? e.name : 'error')}`);
+        return { s, events: [], error };
       }
+    }));
+    if (gen !== this.gen) return; // the config changed meanwhile; its own refresh is under way
+    const all = [];
+    for (const r of reads) {
+      all.push(...r.events);
+      this.results.set(r.s.id, { ok: !r.error, error: r.error, count: r.events.length });
     }
     all.sort((a, b) => a.start - b.start);
     this.events = all;
+    this.lastSync = Date.now();
+    this.syncing = false;
     this.emit('changed', all);
+    this.emit('status', this.status());
   }
 
-  // opens the google meet of one of our own events in the default browser. the widget names
-  // an event id, never a url, so nothing outside the parsed feeds can be launched; the stored
-  // link is checked against the meet pattern again on the way out and passed as a single argv
-  // entry with no shell. false when the id is unknown (feed changed) or the event has no meet.
+  /**
+   * Describes the feed for the sheet's status line.
+   *
+   * @returns {CalendarStatus} source counts, the time of the last finished read (0 = never) and
+   *   the enabled sources whose last read failed, with plain-language reasons
+   * @example
+   * calendar.status(); // { total: 2, enabled: 2, lastSync: 1759312000000, syncing: false, errors: [] }
+   */
+  status() {
+    const all = this.sources;
+    const active = all.filter((s) => s.enabled);
+    const errors = active.flatMap((s) => {
+      const r = this.results.get(s.id);
+      return r && !r.ok ? [{ id: s.id, name: s.name, error: r.error }] : [];
+    });
+    return { total: all.length, enabled: active.length, lastSync: this.lastSync, syncing: this.syncing, errors };
+  }
+
+  /**
+   * Reads one calendar once without changing the widget: a saved source by id, or an address the
+   * sheet has typed but not saved.
+   *
+   * @param {{id?: unknown, url?: unknown}} what - id of a saved source, or a typed http, https or webcal address
+   * @returns {Promise<{ok: true, count: number}|{ok: false, error: string}>} the number of events in
+   *   the feed, or a plain-language reason; never the address
+   * @example
+   * await calendar.test({ id: 'cal-1' }); // { ok: true, count: 42 }
+   */
+  async test(what) {
+    let url;
+    if (typeof what.id === 'string' && what.id) {
+      const s = this.sources.find((x) => x.id === what.id);
+      if (!s) return { ok: false, error: 'No saved calendar has that id. Close and reopen the settings, then try again.' };
+      url = s.url;
+    } else if (isIcsAddress(what.url)) url = String(what.url).trim();
+    else return { ok: false, error: 'Paste the calendar\'s secret address first: it starts with https:// or webcal://.' };
+    try {
+      return { ok: true, count: veventsOf(await this.load(url)).length };
+    } catch (e) {
+      return { ok: false, error: e instanceof CalendarFetchError ? e.message : 'Could not read the calendar.' };
+    }
+  }
+
+  /**
+   * Opens the google meet of one of our own events in the default browser. The widget names an
+   * event id, never a url, so nothing outside the parsed feeds can be launched; the stored link
+   * is checked against the meet pattern again on the way out and passed as a single argv entry
+   * with no shell.
+   *
+   * @param {string} id - the event id
+   * @returns {boolean} false when the id is unknown (feed changed) or the event has no meet
+   */
   open(id) {
     const ev = this.events.find((e) => e.id === id);
     if (!ev || !ev.meet || !MEET_ONLY.test(ev.meet)) return false;
@@ -126,5 +296,10 @@ export class Calendar extends EventEmitter {
     return true;
   }
 
-  stop() { clearInterval(this.timer); }
+  /**
+   * Stops the periodic reads.
+   *
+   * @returns {void}
+   */
+  stop() { clearInterval(this.timer); this.timer = null; }
 }

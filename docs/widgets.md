@@ -31,7 +31,7 @@ HUD.widgets.register('clock', {
 | `icon` | `ICONS[name]`, or a generic square | The glyph on the minimized button. |
 | `settings` | `[]` | Entries for the sheet. See [Settings entries](#settings-entries). |
 | `status()` | Companion connected or offline | Returns `{ state: 'ok' \| 'warn' \| 'off', text }`. The sheet calls it 1 time per second while it is open. |
-| `render(el)` | none | Fills the sheet's custom area, for example a calendar accounts editor. |
+| `render(el)` | none | Fills the sheet's custom area, for example the calendar accounts editor (`calendar.js`). It can return a cleanup function. The sheet runs it 1 time when it closes. A text box in this area gets relayed keys in Wallpaper Engine. |
 | `minimize(on)` + `minimized()` | `HUD.windows` round button | Use these when a widget collapses its own way. Notifications collapses to its bell, so it gets no second button. |
 | `showKey` | `show_<name>` | The setting that `Hide widget` turns off. |
 
@@ -82,6 +82,7 @@ HUD.toast('Could not save', { kind: 'error', reason: 'companion offline' });
 - **Error toasts:** `kind: 'error'` makes the toast an alert. `reason` adds a second line with the cause.
 - **Keyboard:** the Undo and close buttons are real buttons. In Wallpaper Engine, click a toast first to give it the keyboard. Then `Enter` runs Undo and `Esc` closes the toast.
 - **Reduced motion:** a toast appears with no animation.
+- **Deferred delete:** `done` runs 1 time when the toast goes without Undo (time out, close button, or pushed out by a 4th toast). Use it to delete only after Undo is no longer offered: `HUD.toast('Work removed', { undo, done: () => saveWithout('work') })`.
 - **Return value:** `HUD.toast` returns `{ close }`. `HUD.toast.clear()` removes all toasts.
 
 ## Companion: per-widget config
@@ -98,7 +99,17 @@ Both calls return `{ section, values }`.
 - **Secrets are write-only.** In a response, a secret field is always `{ set: true | false }`. The companion never sends or logs the value.
 - **A PUT keeps a secret that you do not send.** If the PUT leaves the secret field out, or sends back the masked `{ set }` object, the stored value stays. An empty string or an empty list clears the secret.
 - **Each write is atomic.** The companion writes a temp file and then renames it over `config.json`. Read and write happen in one synchronous step.
-- **Only listed sections and fields are reachable.** `SECTIONS` in `widget-config.js` lists them. Today it lists `calendar` (`icsUrls` secret, `refreshMinutes`) and `github` (`token` secret, `repos`, `labels`, `repoHints`). The companion token is never reachable.
+- **Only listed sections and fields are reachable.** `SECTIONS` in `widget-config.js` lists them. Today it lists `calendar` (`sources`, `icsUrls` secret, `refreshMinutes`) and `github` (`token` secret, `repos`, `labels`, `repoHints`). The companion token is never reachable.
+- **A `custom` field brings its own rules.** `mask` makes the value a page sees, `check` validates a new value against the stored one, `derive` gives the value while `config.json` has none, and `also` names fields to write with it.
+
+### Calendar sources
+
+`calendar.sources` is the list that the calendar sheet edits: `[{ id, name, color, enabled, url }]`. Code: `companion/src/calendar-sources.js`.
+
+- **The address is a secret.** A GET shows each `url` as `{ set: true | false }`. In a PUT, a `url` of `{ set: true }`, or no `url`, keeps the stored address of the source with that `id`. A new address is a string (`http`, `https` or `webcal`). A source that the PUT leaves out is removed. A new source has no `id`; the companion gives it one.
+- **Migration.** Before the first save, `sources` reads as the old `icsUrls` list (ids `cal-1`, `cal-2`, ...). The first save of `sources` stores them and empties `icsUrls`.
+- **Test.** The sheet sends `{ t: 'cal.test', id }` for a saved source, or `{ t: 'cal.test', url }` for a typed address. The reply `cal.tested` is `{ ok: true, count }` or `{ ok: false, error }`. The error is plain language and never contains the address.
+- **Status.** The state message has `calendarStatus` (`{ total, enabled, lastSync, syncing, errors: [{ id, name, error }] }`). The companion sends `{ t: 'calendar.status', status }` after each sync and each config change.
 - **Errors are JSON.** An error response is `{ error }` with status 400, 403, 404, 405, 413, 415 or 500. The error text names fields, never values.
 
 To add a section, add an entry to `SECTIONS`. Mark a field `secret: true` if a stranger could use its value. The companion applies `calendar` changes immediately. It applies other sections at the next restart.

@@ -223,11 +223,14 @@ textarea.hud-input.autogrow { max-height: calc(132px * var(--scale)); line-heigh
 .cal-day.other { color: var(--text-faint); }
 .cal-day.today { background: #f2f2f2; color: #111; }
 .cal-day.selected:not(.today) { box-shadow: inset 0 0 0 1px rgb(255 255 255 / .5); }
-.cal-day.has-events::after { content: ""; position: absolute; bottom: 3px; width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: .7; }
+.cal-day.has-events::after { content: ""; position: absolute; bottom: 3px; width: 3px; height: 3px; border-radius: 50%; background: var(--cal-color, currentColor); opacity: .7; }
+.cal-day.has-events[style*="--cal-color"]::after { width: 4px; height: 4px; opacity: 1; }
 .cal-agenda { margin-top: .7em; padding-top: .6em; border-top: 1px solid var(--line); overflow-y: auto; flex: 1; min-height: 0; }
 .agenda-day { font-family: var(--font-label); font-size: .62em; letter-spacing: .18em; text-transform: uppercase; color: var(--text-faint); margin: .8em 0 .35em; }
 .agenda-day:first-child { margin-top: 0; }
 .agenda-item { display: flex; gap: .7em; padding: .25em 0; font-size: .92em; }
+/* each event carries its calendar's color (calendar sheet, issue #13) as a thin bar on the left */
+.agenda-item.colored { box-shadow: inset 2px 0 0 var(--cal-color); padding-left: .6em; }
 .agenda-time { color: var(--text-dim); min-width: 4.4em; font-family: var(--font-figure); font-size: .9em; padding-top: .1em; }
 .agenda-title { flex: 1; min-width: 0; }
 .agenda-item.now .agenda-title { color: #fff; font-weight: 600; }
@@ -718,6 +721,32 @@ body.layout-locked .win-min-icon { cursor: pointer; }
 .sheet-custom:empty { display: none; }
 .sheet-custom { margin-top: .8em; }
 .settings-sheet-btn { font-size: .78em; margin-left: auto; }
+
+/* calendar sheet: one card per calendar (calendar.js, issue #13); its color runs down the left edge */
+.cal-src-list { display: flex; flex-direction: column; gap: .5em; margin-top: .5em; }
+.cal-src {
+  display: flex; flex-direction: column; gap: .45em; padding: .55em .65em;
+  border: 1px solid var(--line); border-left: 3px solid var(--cal-color, var(--line)); border-radius: var(--r-ctl); background: rgb(255 255 255 / .02);
+}
+.cal-src.draft { border-style: dashed; border-left-style: solid; }
+.cal-src-top, .cal-src-addr { display: flex; align-items: center; gap: .55em; min-width: 0; }
+.cal-src-name, .cal-src-url { flex: 1; min-width: 0; padding: .35em .6em; }
+.cal-src-label { font-family: var(--font-label); font-size: .62em; letter-spacing: .18em; text-transform: uppercase; color: var(--text-faint); }
+.cal-src-set, .cal-src-unset { font-size: .76em; padding: .08em .6em; border-radius: 999px; }
+.cal-src-set { color: #8fd19e; background: rgb(143 209 158 / .1); border: 1px solid rgb(143 209 158 / .3); }
+.cal-src-unset { color: #ffd08a; background: rgb(255 208 138 / .1); border: 1px solid rgb(255 208 138 / .3); }
+.cal-src-replace, .cal-src-save, .cal-src-cancel, .cal-src-test { border: 1px solid var(--line); }
+.cal-src-save { color: var(--text); border-color: rgb(var(--accent-rgb) / .4); }
+.cal-src-test:disabled { opacity: .55; cursor: progress; }
+.cal-src-remove { flex: none; }
+.cal-add-row { margin-top: .6em; }
+.cal-add { border: 1px dashed var(--line-strong); }
+.cal-add:disabled { opacity: .45; cursor: default; }
+.cal-help { margin-top: 1em; line-height: 1.45; }
+.cal-help p { margin: .3em 0; }
+.cal-help ul { margin: .3em 0 .5em; padding-left: 1.2em; }
+.cal-help li { margin: .2em 0; }
+.cal-help b { color: var(--text); font-weight: 600; }
 
 /* toasts: one area, bottom centre over the dock's spot; newest at the bottom */
 .toasts {
