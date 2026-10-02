@@ -36,6 +36,10 @@ HUD.settingsPanel = (function () {
     { key: 'background_video', text: 'Background video (overrides image)', type: 'file', fileType: 'video', value: '', when: ['use_theme', false] },
     { key: 'background_blur', text: 'Background blur', type: 'slider', min: 0, max: 40, value: 0, when: ['use_theme', false], unit: 'px' },
     { key: 'background_dim', text: 'Background dim', type: 'slider', min: 0, max: 90, value: 0, unit: '%' },
+    // folder shuffle (backgrounds.js): a set folder wins over the theme, image and video. desktop
+    // mode defaults it to companion/config.json backgrounds.folder
+    { key: 'background_folder', text: 'Background folder (shuffles its pictures, theme off)', type: 'textinput', value: '', placeholder: 'folder path, e.g. C:\\Users\\you\\Pictures\\backgrounds' },
+    { key: 'background_shuffle_minutes', text: 'Background shuffle (minutes)', type: 'slider', min: 1, max: 120, value: 15, unit: ' min' },
     { group: 'Appearance' },
     { key: 'schemecolor', text: 'Focus accent color', type: 'color', value: '0.92 0.92 0.92' },
     { key: 'panel_opacity', text: 'Panel opacity', type: 'slider', min: 20, max: 100, value: 80, unit: '%' },
@@ -110,10 +114,12 @@ HUD.settingsPanel = (function () {
         c.addEventListener('input', () => HUD.settings.set(field.key, fromHex(c.value)));
         return { control: c, read: () => { c.value = toHex(HUD.props[field.key]); } };
       }
-      case 'file': {
+      case 'file':
+      case 'textinput': {
         // a path box rather than a picker: a wallpaper cannot browse the disk, and we's own
         // picker only exists inside we. relative to the wallpaper folder, or absolute
-        const t = h('input', { type: 'text', class: 'hud-input settings-text', placeholder: `${field.fileType} path, e.g. C:\\Users\\you\\Pictures\\bg.${field.fileType === 'video' ? 'mp4' : 'jpg'}`, spellcheck: 'false' });
+        const placeholder = field.placeholder || `${field.fileType} path, e.g. C:\\Users\\you\\Pictures\\bg.${field.fileType === 'video' ? 'mp4' : 'jpg'}`;
+        const t = h('input', { type: 'text', class: 'hud-input settings-text', placeholder, spellcheck: 'false' });
         t.value = fileLabel(p[field.key]);
         const commit = () => { const v = t.value.trim(); if (v !== fileLabel(HUD.props[field.key])) HUD.settings.set(field.key, v); };
         t.addEventListener('change', commit);
@@ -249,7 +255,7 @@ HUD.settingsPanel = (function () {
    * audioHintKind({ host: 'we', props: HUD.props, lastAt: 0, lastLoudAt: 0, playing: false, now: 5000 }); // 'none'
    */
   function audioHintKind({ host, props, lastAt, lastLoudAt, playing, now }) {
-    const wants = (host === 'we' || host === 'desktop') && props.use_theme !== false && props.theme_audio !== false;
+    const wants = (host === 'we' || host === 'desktop') && HUD.backgrounds.themeOn(props) && props.theme_audio !== false;
     if (!wants) return null;
     if (now - lastAt > 3000) return 'none';
     return playing && now - lastLoudAt > 8000 ? 'flat' : null;

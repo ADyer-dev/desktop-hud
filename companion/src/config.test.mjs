@@ -17,6 +17,10 @@ test('desktop mode is off by default and aims at the single non-primary monitor'
   assert.deepEqual(DEFAULTS.desktopHost, { enabled: false, monitor: 'secondary' });
 });
 
+test('no background folder ships: config.json backgrounds.folder names one per machine', () => {
+  assert.deepEqual(DEFAULTS.backgrounds, { folder: '' });
+});
+
 test('validateDesktopHost accepts the defaults and a monitor name', () => {
   assert.deepEqual(validateDesktopHost({ enabled: false, monitor: 'secondary' }), []);
   assert.deepEqual(validateDesktopHost({ enabled: true, monitor: 'MSI MP165 E6' }), []);

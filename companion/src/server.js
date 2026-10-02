@@ -19,6 +19,7 @@ import { LocalRepos } from './repos.js';
 import { Enricher } from './enrich.js';
 import { Voice, VoiceError } from './voice.js';
 import { Pulse } from './pulse.js';
+import { createBackgroundsRoute, backgroundFolder } from './backgrounds.js';
 
 const LOG_FILE = path.join(DATA_DIR, 'companion.log');
 function log(msg) {
@@ -66,8 +67,17 @@ const tokenOk = (t) => {
 
 // ---------------------------------------------------------------- static dev server
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2' };
+// background shuffle (issue #8): /backgrounds/list and /backgrounds/image?name=, token-checked.
+// the folder is the settings panel's saved one, else config.json backgrounds.folder; read per request
+const backgrounds = createBackgroundsRoute({
+  tokenOk,
+  folder: () => backgroundFolder(store.data.settings, cfg.backgrounds.folder),
+  origins: ALLOWED_ORIGINS,
+  log,
+});
 const server = http.createServer((req, res) => {
   if (!LOCAL_HOSTS.has(req.headers.host)) { res.writeHead(403).end(); return; }
+  if (backgrounds(req, res)) return;
   let rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (rel === '/') rel = '/index.html';
   const file = path.resolve(WALLPAPER_DIR, '.' + rel);
@@ -128,6 +138,8 @@ function snapshot() {
     calendarConfigured: cfg.calendar.icsUrls.length > 0,
     desktopForeground: helper.desktopForeground,
     pulse: pulse.view(), // { online, skew, snapshot } for the pulse panel
+    // desktop mode's default for the background_folder setting (config.json backgrounds.folder)
+    backgroundsFolder: cfg.backgrounds.folder,
   };
 }
 
@@ -384,7 +396,9 @@ helper.on('move', (w) => {
 // save, which drops fs.watch handles. a half-saved file just fails to parse and is retried.
 fs.watchFile(path.join(ROOT, 'config.json'), { interval: 2000 }, () => {
   try {
-    const next = loadConfig().calendar;
+    const all = loadConfig();
+    cfg.backgrounds = all.backgrounds; // the routes read it per request; pages pick it up on reconnect
+    const next = all.calendar;
     if (!calendar.reconfigure(next)) return;
     cfg.calendar = next;
     log(`calendar: config reloaded (${next.icsUrls.length} source(s))`);

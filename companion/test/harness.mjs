@@ -76,14 +76,18 @@ async function cdpClient(url, onEvent) {
  *   replies keyed by message type; a returned object is sent back with the request's reqId.
  *   unhandled requests get no reply, as a companion that doesn't know them would
  * @param {{width:number,height:number}} [o.viewport]
+ * @param {string} [o.query] query string for the page, e.g. '?host=desktop'
+ * @param {Record<string, (url: URL, res: http.ServerResponse) => void>} [o.routes]
+ *   companion http routes keyed by path (e.g. '/backgrounds/list'); each answers the request itself
  */
-export async function open({ state = {}, handlers = {}, viewport = { width: 1920, height: 1080 } } = {}) {
+export async function open({ state = {}, handlers = {}, viewport = { width: 1920, height: 1080 }, query = '', routes = {} } = {}) {
   const sent = []; // every message the page sent to the companion, in order
   const sockets = new Set();
 
   // one http server: the wallpaper's files, a generated config.js, and the fake companion socket
   const server = http.createServer((req, res) => {
     let rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    if (Object.hasOwn(routes, rel)) { routes[rel](new URL(req.url, 'http://x'), res); return; }
     if (rel === '/') rel = '/index.html';
     if (rel === '/config.js') {
       res.writeHead(200, { 'content-type': 'text/javascript' });
@@ -173,7 +177,7 @@ export async function open({ state = {}, handlers = {}, viewport = { width: 1920
 
   try {
     await cdp.send('Page.enable');
-    await cdp.send('Page.navigate', { url: `${base}/index.html` });
+    await cdp.send('Page.navigate', { url: `${base}/index.html${query}` });
     // connected flips inside the handler that emits the first state, so once it reads true every
     // widget has rendered from that state. the server's send isn't enough: the page only reads
     // the socket once it has finished loading

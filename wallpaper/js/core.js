@@ -42,6 +42,19 @@ window.HUD = (function () {
     set(k, v) { if (uiState[k] === v) return; uiState = { ...uiState, [k]: v }; send({ t: 'store.set', key: 'ui', value: uiState }); },
   };
 
+  /**
+   * Builds an absolute, token-carrying url for one of the companion's http routes.
+   *
+   * @param {string} p - route path, e.g. '/backgrounds/list'
+   * @param {Record<string, string>} [params] - extra query parameters
+   * @returns {string} the url; absolute so it works from wallpaper engine's file:// page too
+   * @example
+   * HUD.companionUrl('/backgrounds/image', { name: 'beach.jpg' });
+   */
+  function companionUrl(p, params = {}) {
+    return `http://127.0.0.1:${PORT}${p}?${new URLSearchParams({ token: TOKEN, ...params })}`;
+  }
+
   function setStatus(text) {
     const el = $('#status');
     el.textContent = text || '';
@@ -143,6 +156,14 @@ window.HUD = (function () {
   const settings = {
     get: () => ({ ...overrides }),
     base: (k) => base[k],
+    /**
+     * Sets a host-supplied default under the overrides (desktop mode's backgrounds.folder).
+     *
+     * @param {string} k - property key
+     * @param {unknown} v - the default value
+     * @returns {void}
+     */
+    setBase(k, v) { if (base[k] === v) return; base[k] = v; recompute(); },
     defaults: DEFAULTS,
     defineDefaults,
     set(k, v) { setOverrides({ ...overrides, [k]: v }, true); },
@@ -166,5 +187,5 @@ window.HUD = (function () {
   // (host-detect.js). the hello message carries it, so the companion can warn about two HUDs
   const host = hudHostKind(location.search, inWallpaperEngine());
 
-  return { $, $$, h, uid, on, send, request, ui, connect, onProps, props, settings, still, isConnected: () => connected, inWallpaperEngine, host };
+  return { $, $$, h, uid, on, send, request, ui, connect, companionUrl, onProps, props, settings, still, isConnected: () => connected, inWallpaperEngine, host };
 })();

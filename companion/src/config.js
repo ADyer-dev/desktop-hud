@@ -142,6 +142,13 @@ export const DEFAULTS = {
     enabled: false,
     monitor: 'secondary',
   },
+  backgrounds: {
+    // background shuffle (issue #8): a folder of .jpg/.jpeg/.png/.webp pictures the HUD shows in
+    // turn behind its panels. this is the desktop mode default for the settings panel's
+    // "Background folder"; a folder typed there wins. absolute path, e.g.
+    // "C:/Users/you/Pictures/backgrounds". empty = no shuffle unless the panel sets a folder
+    folder: '',
+  },
 };
 
 function merge(base, over) {

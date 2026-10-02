@@ -18,17 +18,19 @@
     root.style.setProperty('--panel-alpha', String(Number(p.panel_opacity) / 100));
     root.style.setProperty('--scale', String(Number(p.ui_scale) / 100));
 
-    // Custom image/video background only when the theme is off.
-    const themed = p.use_theme !== false;
+    // Custom image/video background only when the theme is off and no background folder is set
+    // (the folder shuffle, backgrounds.js, wins over both and keeps the theme off too).
+    const custom = p.use_theme === false && !HUD.backgrounds.hasFolder(p);
     const img = $('#bg-image'), vid = $('#bg-video');
-    const videoSrc = themed ? '' : fileUrl(p.background_video);
-    const imageSrc = themed ? '' : fileUrl(p.background_image);
+    const videoSrc = custom ? fileUrl(p.background_video) : '';
+    const imageSrc = custom ? fileUrl(p.background_image) : '';
     if (videoSrc) { if (vid.getAttribute('src') !== videoSrc) vid.src = videoSrc; vid.classList.add('on'); }
     else { vid.removeAttribute('src'); vid.classList.remove('on'); }
     if (!videoSrc && imageSrc) { img.src = imageSrc; img.classList.add('on'); } else img.classList.remove('on');
     const blur = Number(p.background_blur);
-    img.style.filter = vid.style.filter = blur ? `blur(${blur}px)` : '';
-    img.style.transform = vid.style.transform = blur ? 'scale(1.05)' : '';
+    const shuffle = $('#bg-shuffle');
+    img.style.filter = vid.style.filter = shuffle.style.filter = blur ? `blur(${blur}px)` : '';
+    img.style.transform = vid.style.transform = shuffle.style.transform = blur ? 'scale(1.05)' : '';
     $('#bg-dim').style.background = `rgb(0 0 0 / ${Number(p.background_dim) / 100})`;
 
     for (const [prop, id] of Object.entries(WIDGETS)) $('#' + id).classList.toggle('hidden', p[prop] === false);
@@ -41,6 +43,7 @@
   // still mode (companion/tools/set-lockscreen.mjs): only the background is wanted, and there is
   // no companion to talk to, so no widget starts and nothing connects
   if (HUD.still) return;
+  HUD.backgrounds.start(); // the folder shuffle; listens for the companion's state, so before connect
   HUD.settingsPanel.start();
   HUD.windows.start();
   HUD.clock.start();
