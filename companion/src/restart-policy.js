@@ -36,4 +36,17 @@ export class RestartPolicy {
     this.failures += 1;
     return delay;
   }
+
+  /**
+   * Forgets every counted exit, so the next delay is 2 s again.
+   *
+   * @returns {void}
+   * @remarks For callers that learn health from something other than uptime, e.g. pulse.js
+   * resets on the first valid snapshot of a new stream.
+   * @example
+   * policy.reset();
+   */
+  reset() {
+    this.failures = 0;
+  }
 }

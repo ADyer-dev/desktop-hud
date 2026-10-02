@@ -128,6 +128,11 @@ export const DEFAULTS = {
     // stored anywhere; only the numbers leave the helper. off by default.
     loopback: false,
   },
+  airhub: {
+    // pulse panel (issue #6, src/pulse.js): the airhub server whose /api/pulse/stream feeds the
+    // spend, limits and health widget. loopback reads need no login. http or https only
+    url: 'http://127.0.0.1:8790',
+  },
   desktopHost: {
     // desktop layer host (issue #1): HudHost.exe shows the HUD at the back of the desktop on one
     // monitor, over the normal windows wallpaper and under every app window, without wallpaper
