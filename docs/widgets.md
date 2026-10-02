@@ -98,4 +98,6 @@ Both calls return `{ section, values }`.
 - **Only listed sections and fields are reachable.** `SECTIONS` in `widget-config.js` lists them. Today it lists `calendar` (`icsUrls` secret, `refreshMinutes`) and `github` (`token` secret, `repos`, `labels`, `repoHints`). The companion token is never reachable.
 - **Errors are JSON.** An error response is `{ error }` with status 400, 403, 404, 405, 413, 415 or 500. The error text names fields, never values.
 
+`GET /fonts/list?token=<companion token>` returns `{ families }`: the font family names installed in `C:/Windows/Fonts` and the per-user fonts folder, read from each font file's name table. The clock's font picker uses it. The companion caches the list for 10 minutes.
+
 To add a section, add an entry to `SECTIONS`. Mark a field `secret: true` if a stranger could use its value. The companion applies `calendar` changes immediately. It applies other sections at the next restart.

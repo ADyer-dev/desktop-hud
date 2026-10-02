@@ -81,8 +81,9 @@ html.bg-photo #w-media.overlay .media-time { text-shadow: var(--ink-shadow); }
 html.bg-photo .hero-meta { color: rgb(255 255 255 / .9); }
 html.bg-photo #w-media.overlay .media-artist { color: rgb(255 255 255 / .82); }
 html.bg-photo #w-media.overlay .media-time { color: rgb(255 255 255 / .7); }
+/* a custom day shadow (clock sheet) takes the ink shadow's place; its variable starts with a comma */
 html.bg-photo .hero-day {
-  text-shadow: calc(var(--ca, 0) * 1px) 0 rgb(255 60 60 / .55), calc(var(--ca, 0) * -1px) 0 rgb(60 200 255 / .55), var(--ink-shadow);
+  text-shadow: calc(var(--ca, 0) * 1px) 0 rgb(255 60 60 / .55), calc(var(--ca, 0) * -1px) 0 rgb(60 200 255 / .55) var(--clock-day-shadow, , var(--ink-shadow));
 }
 html.bg-photo #w-media.overlay .media-progress::before { background: rgb(255 255 255 / .28); box-shadow: 0 1px 3px rgb(0 0 0 / .35); }
 html.bg-photo .win.icon-widget, html.bg-photo .hud-icon { filter: drop-shadow(0 1px 3px rgb(0 0 0 / .5)); }
@@ -196,20 +197,74 @@ textarea.hud-input.autogrow { max-height: calc(132px * var(--scale)); line-heigh
 .empty { color: var(--text-faint); font-size: .92em; padding: .5em 0; }
 
 /* ---------------------------------------------------------------- clock (hero) */
-#w-clock { align-items: center; justify-content: center; text-align: center; color: #f4f4f4; }
+/* --clock-* variables come from the clock sheet (clock-style.js styleVars). clock.js sets one only
+   while its setting differs from the default, so each fallback below is the default look. a date or
+   time variable that is not set makes its property inherit from .hero-meta (an unset var() is
+   invalid at computed-value time, and these properties inherit) */
+#w-clock { align-items: var(--clock-align, center); justify-content: center; text-align: var(--clock-text-align, center); color: #f4f4f4; }
 .hero-day {
-  font-family: var(--font-display); font-size: var(--hero-size, 64px); line-height: 1;
-  letter-spacing: .18em; margin-right: -.18em; /* optically re-centre tracked text */
+  font-family: var(--clock-day-font, var(--font-display)); font-size: calc(var(--hero-size, 64px) * var(--clock-day-size, 1)); line-height: 1;
+  font-weight: var(--clock-day-weight, normal); text-transform: var(--clock-day-case, uppercase); color: var(--clock-day-color);
+  letter-spacing: var(--clock-day-tracking, .18em); margin-right: calc(var(--clock-day-tracking, .18em) * -1); /* optically re-centre tracked text */
   white-space: nowrap;
-  text-shadow: calc(var(--ca, 0) * 1px) 0 rgb(255 60 60 / .55), calc(var(--ca, 0) * -1px) 0 rgb(60 200 255 / .55);
+  -webkit-text-stroke: var(--clock-day-stroke); paint-order: stroke fill;
+  text-shadow: calc(var(--ca, 0) * 1px) 0 rgb(255 60 60 / .55), calc(var(--ca, 0) * -1px) 0 rgb(60 200 255 / .55) var(--clock-day-shadow,);
+}
+.hero-date {
+  font-family: var(--clock-date-font); font-size: calc(1em * var(--clock-date-size)); font-weight: var(--clock-date-weight);
+  letter-spacing: var(--clock-date-tracking); text-transform: var(--clock-date-case); color: var(--clock-date-color);
+  text-shadow: var(--clock-date-shadow); -webkit-text-stroke: var(--clock-date-stroke); paint-order: stroke fill;
+}
+.hero-time {
+  font-family: var(--clock-time-font); font-size: calc(1em * var(--clock-time-size)); font-weight: var(--clock-time-weight);
+  letter-spacing: var(--clock-time-tracking); text-transform: var(--clock-time-case); color: var(--clock-time-color);
+  text-shadow: var(--clock-time-shadow); -webkit-text-stroke: var(--clock-time-stroke); paint-order: stroke fill;
 }
 .hero-meta {
-  margin-top: calc(var(--hero-size, 64px) * .28);
+  margin-top: calc(var(--hero-size, 64px) * .28 * var(--clock-spacing, 1));
   display: flex; align-items: center; gap: .9em;
   font-family: var(--font-figure); font-weight: 700; font-size: calc(var(--hero-size, 64px) * .22);
   letter-spacing: .28em; color: rgb(255 255 255 / .82); text-transform: uppercase; white-space: nowrap;
 }
 .hero-sep { width: 1.6em; height: 1px; background: currentColor; opacity: .5; }
+
+/* clock sheet (clock-sheet.js): a live preview that stays in view, then one section per part */
+.clock-preview {
+  --hero-size: 40px;
+  position: sticky; top: -.4em; /* the sheet body's top padding: nothing scrolls past above it */ z-index: 1; margin: .2em 0 .6em; padding: 1.1em 1.2em 1.2em;
+  display: flex; flex-direction: column; align-items: var(--clock-align, center); text-align: var(--clock-text-align, center);
+  color: #f4f4f4; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-card);
+  background: linear-gradient(160deg, #2a2a2e, #101012 70%);
+}
+.clock-group { border-bottom: 1px solid var(--line); }
+.clock-group > summary {
+  display: flex; align-items: center; gap: .6em; padding: .55em 0; cursor: pointer; list-style: none;
+  font-family: var(--font-label); font-size: .74em; letter-spacing: .2em; text-transform: uppercase; color: var(--text-dim);
+}
+.clock-group > summary::-webkit-details-marker { display: none; }
+.clock-group > summary::before { content: "\25B8"; transition: rotate .15s var(--ease); }
+.clock-group[open] > summary::before { rotate: 90deg; }
+.clock-group > summary .clock-reset { margin-left: auto; font-family: var(--font); font-size: 1.15em; letter-spacing: 0; text-transform: none; padding: .2em .7em; }
+.clock-row { display: flex; align-items: center; gap: .8em; padding: .3em 0; }
+.clock-row > .settings-label { flex-basis: 11em; }
+.clock-row:has(.clock-font, .clock-pattern-wrap) { align-items: flex-start; }
+.clock-row:has(.clock-font, .clock-pattern-wrap) > .settings-label { padding-top: .35em; }
+.clock-row .settings-readout { flex-basis: 4.6em; white-space: nowrap; }
+.clock-row .settings-seg { flex-wrap: wrap; }
+.clock-presets { display: flex; flex-wrap: wrap; gap: .35em; }
+.clock-presets .bar-btn { height: auto; font-size: .8em; padding: .3em .65em; border: 1px solid var(--line); border-radius: var(--r-ctl); }
+.clock-presets .bar-btn.active { color: var(--text); border-color: rgb(var(--accent-rgb) / .4); background: rgb(var(--accent-rgb) / .1); }
+.clock-pattern-wrap { flex: 1; display: flex; flex-direction: column; gap: .4em; min-width: 0; }
+.clock-help { font-size: .78em; line-height: 1.5; color: var(--text-faint); }
+.clock-font { flex: 1; display: flex; flex-direction: column; gap: .4em; min-width: 0; }
+.clock-font-btn { align-self: flex-start; max-width: 100%; padding: .3em .75em; border: 1px solid var(--line); border-radius: var(--r-ctl); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clock-font-btn.open { border-color: rgb(var(--accent-rgb) / .4); }
+.clock-font-pick { display: flex; flex-direction: column; gap: .35em; }
+.clock-font-list { max-height: 12em; overflow-y: auto; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-sm); padding: .2em; }
+.clock-font-opt { flex: none; text-align: left; padding: .3em .55em; border-radius: var(--r-xs); font-size: 1.05em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clock-font-opt:hover { background: rgb(255 255 255 / .06); }
+.clock-font-opt.active { background: rgb(var(--accent-rgb) / .14); color: var(--text); }
+.clock-font-note { font-size: .78em; color: var(--text-faint); }
 
 /* ---------------------------------------------------------------- calendar */
 .cal-body { display: flex; flex-direction: column; padding-top: .6em; }

@@ -22,12 +22,12 @@
 
   <main id="hud">
     <!-- Clock: frameless hero, like the original scene's day name -->
-    <section class="win frameless" data-win="clock" id="w-clock" data-minw="280" data-minh="90">
+    <section class="win frameless hero-clock" data-win="clock" id="w-clock" data-minw="280" data-minh="90">
       <div class="hero-day" id="clock-day"></div>
       <div class="hero-meta">
-        <span id="clock-date"></span>
+        <span class="hero-date" id="clock-date"></span>
         <span class="hero-sep"></span>
-        <span id="clock-time"></span>
+        <span class="hero-time" id="clock-time"></span>
       </div>
     </section>
 
@@ -225,6 +225,8 @@
        both before the widget scripts, which register themselves when they load -->
   <script src="js/toast.js"></script>
   <script src="js/widgets.js"></script>
+  <script src="js/clock-style.js"></script>
+  <script src="js/clock-sheet.js"></script>
   <script src="js/clock.js"></script>
   <script src="js/calendar.js"></script>
   <script src="js/media.js"></script>
