@@ -1,5 +1,5 @@
 // runs tools/check-props.mjs so the settings panel schema and project.json cannot drift
-// without a failing test, and checks the pulse toggle exists on both sides.
+// without a failing test, and checks the pulse and decide toggles exist on both sides.
 //   node --test companion/tools/check-props.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,4 +20,9 @@ test('check-props finds settings.js and project.json in agreement', () => {
 test('project.json has the show_pulse widget toggle, on by default', () => {
   const props = JSON.parse(fs.readFileSync(PROJECT, 'utf8')).general.properties;
   assert.deepEqual({ text: props.show_pulse?.text, type: props.show_pulse?.type, value: props.show_pulse?.value }, { text: 'Widget: pulse', type: 'bool', value: true });
+});
+
+test('project.json has the show_decide widget toggle, on by default', () => {
+  const props = JSON.parse(fs.readFileSync(PROJECT, 'utf8')).general.properties;
+  assert.deepEqual({ text: props.show_decide?.text, type: props.show_decide?.type, value: props.show_decide?.value }, { text: 'Widget: waiting on you', type: 'bool', value: true });
 });

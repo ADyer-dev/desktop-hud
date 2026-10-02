@@ -11,8 +11,8 @@ HUD.windows = (function () {
   const GAP = 8; // the space a grown widget keeps from the widget it stops at
 
   // Defaults for a 16:9 screen, arranged around the portrait (face ≈ 45–70% x): the terminal
-  // over the calendar on the left, notifications, todo and pulse down the right, the clock and
-  // now playing in the middle. They never overlap down to 1280x720 css px (1920x1080 at 150 %
+  // over the calendar on the left with waiting-on-you beside the calendar, notifications, todo
+  // and pulse down the right, the clock and now playing in the middle. They never overlap down to 1280x720 css px (1920x1080 at 150 %
   // windows scaling), min sizes included: companion/tools/layout-page.test.mjs checks it.
   const DEFAULTS = {
     clock:         { x: 0.350, y: 0.030, w: 0.300, h: 0.150 },
@@ -22,6 +22,7 @@ HUD.windows = (function () {
     todo:          { x: 0.770, y: 0.315, w: 0.220, h: 0.315 },
     media:         { x: 0.385, y: 0.780, w: 0.230, h: 0.160 }, // overlay, under the chin
     pulse:         { x: 0.770, y: 0.645, w: 0.220, h: 0.220 },
+    decide:        { x: 0.218, y: 0.585, w: 0.157, h: 0.230 }, // right of the calendar, left of now playing
     // settings cog: bottom-right corner, under the right column. its size is fixed in css
     // (.icon-widget, 34px at 100 %), the same as its data-minw/minh
     settings:      { x: 0.975, y: 0.950, w: 0.018, h: 0.032 },

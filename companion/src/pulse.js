@@ -10,6 +10,7 @@ import https from 'node:https';
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { RestartPolicy } from './restart-policy.js';
+import { airhubUrl, openFixedPage } from './airhub.js';
 
 /** The airhub pulse page a click on the panel opens. Fixed: the page never names a url. */
 export const PAGE_URL = 'https://hub.isru.dev/pulse.html';
@@ -179,12 +180,7 @@ export function validateSnapshot(raw) {
  * airhubStreamUrl('http://127.0.0.1:8790'); // 'http://127.0.0.1:8790/api/pulse/stream'
  */
 export function airhubStreamUrl(base) {
-  let u = null;
-  try { u = new URL(String(base)); } catch { /* reported below */ }
-  if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) {
-    throw new Error(`airhub.url in companion/config.json must be an http(s) url like "http://127.0.0.1:8790" (got ${JSON.stringify(base)})`);
-  }
-  return `${u.origin}${u.pathname.replace(/\/+$/, '')}/api/pulse/stream`;
+  return airhubUrl(base, '/api/pulse/stream');
 }
 
 /** Incremental parser for a text/event-stream body. */
@@ -390,8 +386,7 @@ export class Pulse extends EventEmitter {
    * send(ws, { t: 'pulse.opened', ok: pulse.openPage() });
    */
   openPage() {
-    this.deps.spawn('explorer.exe', [PAGE_URL], { detached: true, stdio: 'ignore' }).unref();
-    return true;
+    return openFixedPage(this.deps.spawn, PAGE_URL);
   }
 
   /**

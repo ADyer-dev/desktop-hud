@@ -19,6 +19,7 @@ import { LocalRepos } from './repos.js';
 import { Enricher } from './enrich.js';
 import { Voice, VoiceError } from './voice.js';
 import { Pulse } from './pulse.js';
+import { DecideFeed } from './decide.js';
 import { createBackgroundsRoute, backgroundFolder } from './backgrounds.js';
 
 const LOG_FILE = path.join(DATA_DIR, 'companion.log');
@@ -50,6 +51,7 @@ const enrichLlm = sharedEnrich ? llm : new Llm({ ...cfg.llm, ...cfg.llm.enrich }
 const enricher = new Enricher(cfg.llm.enrich, enrichLlm, repos, log);
 const voice = new Voice(cfg.voice, log);
 const pulse = new Pulse(cfg.airhub, log); // airhub's spend, limits and health stream (pulse panel)
+const decide = new DecideFeed(cfg.airhub, log); // airhub's open decisions, polled every 5 min (waiting-on-you panel)
 let enriching = false; // one exploration at a time: the server has one slot and the prompt cache is per conversation
 const clients = new Set();
 
@@ -138,6 +140,7 @@ function snapshot() {
     calendarConfigured: cfg.calendar.icsUrls.length > 0,
     desktopForeground: helper.desktopForeground,
     pulse: pulse.view(), // { online, skew, snapshot } for the pulse panel
+    decide: decide.view(), // { online, count, items } for the waiting-on-you panel
     // desktop mode's default for the background_folder setting (config.json backgrounds.folder)
     backgroundsFolder: cfg.backgrounds.folder,
   };
@@ -295,6 +298,8 @@ wss.on('connection', (ws) => {
       case 'gh.open': github.open(m.url); break;
       // pulse panel click: opens the fixed airhub pulse page; the widget never sends a url
       case 'pulse.open': send(ws, { t: 'pulse.opened', reqId: m.reqId, ok: pulse.openPage() }); break;
+      // waiting-on-you panel click: opens the fixed airhub decide page; the widget never sends a url
+      case 'decide.open': send(ws, { t: 'decide.opened', reqId: m.reqId, ok: decide.openPage() }); break;
       // local model drafts an issue from a one-line note. the repo's labels come from github.js
       // (allowlist + real label list), never from the client; with no repo the note is routed
       // among the repos that have a hint in config. a repo the widget only kept from the last
@@ -410,6 +415,7 @@ llm.on('status', (s) => broadcast({ t: 'llm.status', ...s }));
 calendar.on('changed', (events) => broadcast({ t: 'events', events }));
 // label last: the view's fields can never override the message type
 pulse.on('changed', /** @param {import('./pulse.js').PulseView} v - the new view @returns {void} */ (v) => broadcast({ ...v, t: 'pulse' }));
+decide.on('changed', /** @param {import('./decide.js').DecideView} v - the new view @returns {void} */ (v) => broadcast({ ...v, t: 'decide' }));
 
 /**
  * Starts HudHost.exe when desktopHost.enabled is set and the block is valid; logs why not otherwise.
@@ -434,6 +440,7 @@ server.listen(cfg.port, '127.0.0.1', () => {
   notifs.start();
   calendar.start();
   pulse.start();
+  decide.start();
   llm.start();
   if (enrichLlm !== llm) enrichLlm.start();
   if (!enricher.configured) log(`llm: enrich off (${!cfg.llm.enrich.enabled ? 'disabled' : 'prompt or model missing'})`);
@@ -444,6 +451,7 @@ function shutdown() {
   helper.stop();
   host.stop();
   pulse.stop();
+  decide.stop();
   llm.stop();
   voice.stop();
   if (enrichLlm !== llm) enrichLlm.stop();

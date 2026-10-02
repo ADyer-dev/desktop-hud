@@ -64,6 +64,7 @@ HUD.settingsPanel = (function () {
     { key: 'show_notifications', text: 'Widget: notifications', type: 'bool', value: true },
     { key: 'show_terminal', text: 'Widget: terminal', type: 'bool', value: true },
     { key: 'show_pulse', text: 'Widget: pulse', type: 'bool', value: true },
+    { key: 'show_decide', text: 'Widget: waiting on you', type: 'bool', value: true },
   ];
   const FIELDS = SCHEMA.filter((s) => s.key);
 

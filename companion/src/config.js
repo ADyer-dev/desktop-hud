@@ -129,8 +129,9 @@ export const DEFAULTS = {
     loopback: false,
   },
   airhub: {
-    // pulse panel (issue #6, src/pulse.js): the airhub server whose /api/pulse/stream feeds the
-    // spend, limits and health widget. loopback reads need no login. http or https only
+    // pulse panel (issue #6, src/pulse.js) and waiting-on-you panel (issue #10, src/decide.js):
+    // the airhub server whose /api/pulse/stream feeds the spend, limits and health widget and
+    // whose /api/decisions feeds the open decisions. loopback reads need no login. http or https only
     url: 'http://127.0.0.1:8790',
   },
   desktopHost: {

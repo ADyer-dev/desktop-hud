@@ -465,9 +465,9 @@ textarea.gh-note { border-color: rgb(var(--accent-rgb) / .35); }
 /* ---------------------------------------------------------------- pulse */
 /* spend big, then the two limit bars, then health; the whole body opens the airhub pulse page */
 .pulse-status { font-family: var(--font-label); font-size: .66em; letter-spacing: .16em; text-transform: uppercase; color: var(--text-faint); }
-.pulse-body { display: flex; flex-direction: column; gap: .9em; padding-top: .95em; cursor: pointer; transition: opacity .2s; }
-.pulse-body.offline { opacity: .45; }
-.pulse-body.nope { animation: nope .4s; }
+.pulse-body, .decide-body { display: flex; flex-direction: column; gap: .9em; padding-top: .95em; cursor: pointer; transition: opacity .2s; }
+.pulse-body.offline, .decide-body.offline { opacity: .45; }
+.pulse-body.nope, .decide-body.nope { animation: nope .4s; }
 .pulse-spend { display: flex; align-items: baseline; gap: .6em; }
 .pulse-today { font-family: var(--font-figure); font-weight: 700; font-size: 2.3em; line-height: 1; color: var(--text); letter-spacing: -.01em; }
 .pulse-rate { font-family: var(--font-figure); font-size: .95em; color: var(--text-dim); }
@@ -483,6 +483,21 @@ textarea.gh-note { border-color: rgb(var(--accent-rgb) / .35); }
 .pulse-score { font-family: var(--font-figure); font-weight: 700; font-size: 1.25em; color: var(--text); }
 .pulse-detractor { flex: 1; min-width: 0; font-size: .85em; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pulse-spend.stale, .pulse-limit.stale, .pulse-health.stale { opacity: .6; }
+
+/* ---------------------------------------------------------------- waiting on you */
+/* the oldest question reads first (2 lines), its recommendation under it, then the next 2 titles
+   small; the whole body opens the airhub decide page. shares the pulse body and label styles */
+.decide-body { gap: .6em; min-height: 0; overflow: hidden; }
+.decide-meta { display: flex; align-items: baseline; gap: .55em; min-width: 0; font-size: .78em; color: var(--text-faint); }
+.decide-age { font-family: var(--font-figure); color: var(--text-dim); }
+.decide-where { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.decide-question { font-size: 1.08em; line-height: 1.3; color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.decide-rec { display: flex; align-items: baseline; gap: .5em; min-width: 0; font-size: .86em; }
+.decide-rec .pulse-label { flex: none; font-size: .8em; }
+.decide-rec-text { flex: 1; min-width: 0; color: var(--text-dim); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.decide-next { list-style: none; margin: 0; padding: .55em 0 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: .3em; }
+.decide-next:empty { display: none; }
+.decide-next li { font-size: .78em; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------------------------------------------------------------- media */
 #w-media { overflow: hidden; }
