@@ -131,6 +131,14 @@ HUD.pulse = (function () {
     if (!r || !r.ok) { body.classList.add('nope'); setTimeout(/** @returns {void} */ () => body.classList.remove('nope'), 500); }
   }
 
+  // the settings sheet's status line (widgets.js): whether airhub's stream is reaching the panel
+  HUD.widgets.register('pulse', {
+    title: 'Pulse',
+    status: /** @returns {{state: 'ok'|'warn', text: string}} the airhub connection */ () => (view.online
+      ? { state: 'ok', text: 'Live from airhub' }
+      : { state: 'warn', text: 'airhub offline: spend, limits and health are not updating' }),
+  });
+
   /**
    * Wires the click-through and the companion messages, and keeps the countdowns current.
    *

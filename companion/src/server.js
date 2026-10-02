@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { decideDrop, isShellWindow } from './dock.js';
 import { WebSocketServer } from 'ws';
-import { loadConfig, validateDesktopHost, ROOT, DATA_DIR } from './config.js';
+import { loadConfig, validateDesktopHost, ROOT, DATA_DIR, DEFAULTS } from './config.js';
 import { Terminals, cleanEnv } from './terminals.js';
 import { Helper } from './helper.js';
 import { Host } from './host.js';
@@ -20,6 +20,7 @@ import { Enricher } from './enrich.js';
 import { Voice, VoiceError } from './voice.js';
 import { Pulse } from './pulse.js';
 import { createBackgroundsRoute, backgroundFolder } from './backgrounds.js';
+import { createWidgetConfigRoute } from './widget-config.js';
 
 const LOG_FILE = path.join(DATA_DIR, 'companion.log');
 function log(msg) {
@@ -75,9 +76,19 @@ const backgrounds = createBackgroundsRoute({
   origins: ALLOWED_ORIGINS,
   log,
 });
+// per-widget config (issue #11): GET/PUT /widget-config/<section>, token-checked, secrets
+// write-only. the calendar section applies live through the config.json watch below
+const widgetConfig = createWidgetConfigRoute({
+  tokenOk,
+  file: path.join(ROOT, 'config.json'),
+  origins: ALLOWED_ORIGINS,
+  defaults: DEFAULTS,
+  log,
+});
 const server = http.createServer((req, res) => {
   if (!LOCAL_HOSTS.has(req.headers.host)) { res.writeHead(403).end(); return; }
   if (backgrounds(req, res)) return;
+  if (widgetConfig(req, res)) return;
   let rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (rel === '/') rel = '/index.html';
   const file = path.resolve(WALLPAPER_DIR, '.' + rel);

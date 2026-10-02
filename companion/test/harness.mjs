@@ -77,7 +77,7 @@ async function cdpClient(url, onEvent) {
  *   unhandled requests get no reply, as a companion that doesn't know them would
  * @param {{width:number,height:number}} [o.viewport]
  * @param {string} [o.query] query string for the page, e.g. '?host=desktop'
- * @param {Record<string, (url: URL, res: http.ServerResponse) => void>} [o.routes]
+ * @param {Record<string, (url: URL, res: http.ServerResponse, req: http.IncomingMessage) => void>} [o.routes]
  *   companion http routes keyed by path (e.g. '/backgrounds/list'); each answers the request itself
  */
 export async function open({ state = {}, handlers = {}, viewport = { width: 1920, height: 1080 }, query = '', routes = {} } = {}) {
@@ -87,7 +87,7 @@ export async function open({ state = {}, handlers = {}, viewport = { width: 1920
   // one http server: the wallpaper's files, a generated config.js, and the fake companion socket
   const server = http.createServer((req, res) => {
     let rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-    if (Object.hasOwn(routes, rel)) { routes[rel](new URL(req.url, 'http://x'), res); return; }
+    if (Object.hasOwn(routes, rel)) { routes[rel](new URL(req.url, 'http://x'), res, req); return; }
     if (rel === '/') rel = '/index.html';
     if (rel === '/config.js') {
       res.writeHead(200, { 'content-type': 'text/javascript' });
@@ -194,6 +194,41 @@ export async function open({ state = {}, handlers = {}, viewport = { width: 1920
     async click(selector) {
       const r = await rectOf(selector);
       for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: r.x, y: r.y, button: 'left', clickCount: 1 });
+      await sleep(30);
+    },
+    /**
+     * Right-clicks the centre of an element, or a viewport point; chrome fires contextmenu as a user's would.
+     *
+     * @param {string|{x: number, y: number}} where - a selector or a point in css px
+     * @returns {Promise<void>} resolves once the events were handled
+     */
+    async rightClick(where) {
+      const r = typeof where === 'string' ? await rectOf(where) : where;
+      for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: r.x, y: r.y, button: 'right', clickCount: 1 });
+      await sleep(30);
+    },
+    /**
+     * Presses a key through the browser (the native path), not as a relayed helper key.
+     *
+     * @param {string} key - the KeyboardEvent key, e.g. 'Escape', 'F10', 'ArrowDown'
+     * @param {{vk?: number, shift?: boolean, ctrl?: boolean}} [o] - windows virtual key code and modifiers
+     * @returns {Promise<void>} resolves once the events were handled
+     */
+    async press(key, o = {}) {
+      const modifiers = (o.shift ? 8 : 0) | (o.ctrl ? 2 : 0);
+      const base = { key, code: key, windowsVirtualKeyCode: o.vk || 0, nativeVirtualKeyCode: o.vk || 0, modifiers };
+      await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+      await sleep(30);
+    },
+    /**
+     * Turns the reduced-motion media feature on or off for the page.
+     *
+     * @param {boolean} on - true emulates prefers-reduced-motion: reduce
+     * @returns {Promise<void>} resolves once applied
+     */
+    async reducedMotion(on) {
+      await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: on ? 'reduce' : 'no-preference' }] });
       await sleep(30);
     },
     // a real wheel over the element's centre. returns whether the hud's own handler took it

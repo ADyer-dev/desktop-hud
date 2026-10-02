@@ -621,3 +621,90 @@ html.still #hud, html.still #dock, html.still #status, html.still .settings { di
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-thumb { background: rgb(255 255 255 / .14); border-radius: 3px; }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* ---------------------------------------------------------------- widget foundation (widgets.js, toast.js) */
+/* minimized: like the collapsed notifications panel, the window keeps its rect (so restoring puts
+   it back) but draws only its round icon button (.hud-icon) in the top-right corner */
+.win.minimized, .win.minimized.dragging, .win.minimized.hud-focused, .win.minimized.frameless:hover {
+  background: transparent; border-color: transparent; box-shadow: none; backdrop-filter: none; pointer-events: none;
+}
+.win.minimized > :not(.win-min-icon) { display: none !important; }
+.win-min-icon { position: absolute; top: 0; right: 0; z-index: 2; pointer-events: auto; }
+.win:not(.minimized) > .win-min-icon { display: none; }
+body.layout-locked .win-min-icon { cursor: pointer; }
+
+/* the minimize control: a bar button in framed windows; a small round button shown on hover in
+   windows without a bar (the clock) or whose style hides it (now playing as an overlay) */
+.win-min-float {
+  position: absolute; top: 6px; right: 6px; z-index: 3; display: none; place-items: center;
+  width: calc(22px * var(--scale)); height: calc(22px * var(--scale)); border-radius: 50%;
+  font-size: .9em; line-height: 1; color: var(--text-dim); background: var(--glass); border: 1px solid var(--line);
+  opacity: 0; transition: opacity .15s, color .15s;
+}
+.win.frameless > .win-min-float, .win.overlay > .win-min-float { display: grid; }
+.win.icon-widget > .win-min-float { display: none; }
+.win:hover > .win-min-float, .win-min-float:focus-visible { opacity: 1; }
+.win-min-float:hover { color: var(--text); border-color: var(--line-strong); }
+
+/* the widget menu: a small glass list at the pointer (or the widget's corner from the keyboard) */
+.hud-menu {
+  position: fixed; z-index: 1050; min-width: 13.5em; padding: .3em; outline: none;
+  background: rgb(14 14 16 / .94); border: 1px solid var(--line-strong); border-radius: var(--r-card);
+  backdrop-filter: var(--glass-filter); box-shadow: 0 1px 0 var(--glass-hi) inset, 0 18px 40px -12px rgb(0 0 0 / .7);
+}
+.hud-menu-title {
+  display: flex; align-items: center; gap: .55em; padding: .45em .7em .5em; margin-bottom: .2em; border-bottom: 1px solid var(--line);
+  font-family: var(--font-label); font-size: .66em; letter-spacing: .18em; text-transform: uppercase; color: var(--text-faint);
+}
+.hud-menu-title svg { width: 1.5em; height: 1.5em; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.hud-menu-item {
+  display: block; width: 100%; text-align: left; padding: .5em .75em; border-radius: var(--r-sm);
+  font-size: .9em; color: var(--text-dim); outline: none;
+}
+.hud-menu-item:hover, .hud-menu-item.sel, .hud-menu-item:focus-visible { background: rgb(255 255 255 / .08); color: var(--text); }
+.hud-menu-item.sel { box-shadow: inset 2px 0 0 rgb(var(--accent-rgb) / .6); }
+.hud-menu-item:disabled { opacity: .4; cursor: default; background: none; }
+.hud-menu-sep { height: 1px; margin: .3em .4em; background: var(--line); }
+
+/* the per-widget settings sheet: the global panel's frame, narrower, status line first */
+.widget-sheet { z-index: 950; background: rgb(0 0 0 / .25); }
+.widget-sheet .settings-win { width: min(34em, calc(100vw - 48px)); }
+.widget-sheet .win-bar { gap: .6em; padding-left: .6em; }
+.sheet-icon { width: calc(26px * var(--scale)); height: calc(26px * var(--scale)); box-shadow: none; }
+.sheet-body .settings-label { flex-basis: 12em; }
+.sheet-status {
+  display: flex; align-items: center; gap: .6em; margin: .7em 0 .5em; padding: .55em .8em;
+  border: 1px solid var(--line); border-radius: var(--r-ctl); background: rgb(255 255 255 / .03); font-size: .88em; color: var(--text-dim);
+}
+.sheet-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); }
+.sheet-status[data-state="ok"] .sheet-dot { background: #8fd19e; box-shadow: 0 0 0 3px rgb(143 209 158 / .15); }
+.sheet-status[data-state="warn"] .sheet-dot { background: #ffd08a; box-shadow: 0 0 0 3px rgb(255 208 138 / .15); }
+.sheet-status[data-state="warn"] { color: #ffe2b5; }
+.sheet-custom:empty { display: none; }
+.sheet-custom { margin-top: .8em; }
+.settings-sheet-btn { font-size: .78em; margin-left: auto; }
+
+/* toasts: one area, bottom centre over the dock's spot; newest at the bottom */
+.toasts {
+  position: fixed; z-index: 1100; left: 50%; bottom: calc(56px * var(--scale)); translate: -50% 0;
+  display: flex; flex-direction: column; align-items: center; gap: .5em; pointer-events: none; outline: none;
+}
+.toasts:empty { display: none; }
+.toast {
+  pointer-events: auto; display: flex; align-items: center; gap: .6em; max-width: min(36em, calc(100vw - 48px));
+  padding: .55em .55em .55em 1em; border-radius: var(--r-card); border: 1px solid var(--line-strong);
+  background: rgb(14 14 16 / .94); backdrop-filter: var(--glass-filter); box-shadow: 0 18px 40px -14px rgb(0 0 0 / .7);
+  animation: toast-in .22s var(--ease);
+}
+.toast-main { min-width: 0; }
+.toast-text { font-size: .9em; color: var(--text); }
+.toast-reason { font-size: .8em; color: var(--text-dim); margin-top: .1em; }
+.toast[data-kind="error"] { border-color: rgb(255 138 138 / .4); }
+.toast[data-kind="error"] .toast-text { color: #ffd9d9; }
+.toast-undo { color: var(--text); border: 1px solid var(--line-strong); }
+.toast-close { color: var(--text-faint); }
+.toasts.hud-focused .toast:last-child { border-color: rgb(var(--accent-rgb) / .5); }
+@keyframes toast-in { from { opacity: 0; translate: 0 8px; } }
+@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
+
+html.still .hud-layer { display: none !important; }

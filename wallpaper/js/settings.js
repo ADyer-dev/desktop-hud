@@ -184,7 +184,17 @@ HUD.settingsPanel = (function () {
     row.recentEl.classList.toggle('hidden', !btns.length || row.el.classList.contains('hidden'));
   }
 
-  function controlFor(field) {
+  /**
+   * Builds the control for one schema entry.
+   *
+   * @param {{key: string, type: string, min?: number, max?: number, unit?: string, options?: Array<{label: string, value: string}>,
+   *   placeholder?: string, fileType?: string, recent?: boolean}} field - the schema entry
+   * @param {(input: HTMLInputElement) => void} [onEdit] - told when a text box takes the focus
+   *   (relayed keys then edit it); the global panel's own by default
+   * @returns {{control: HTMLElement, read: () => void, commit?: () => void}} the control, how to
+   *   re-read the effective value into it, and how to save a typed path box
+   */
+  function controlFor(field, onEdit = (t) => { editing = t; }) {
     const p = HUD.props;
     switch (field.type) {
       case 'bool': {
@@ -240,7 +250,7 @@ HUD.settingsPanel = (function () {
         };
         t.addEventListener('change', commit);
         t.addEventListener('blur', commit);
-        t.addEventListener('focus', () => { editing = t; });
+        t.addEventListener('focus', () => onEdit(t));
         return { control: t, read: () => { if (document.activeElement !== t) t.value = fileLabel(HUD.props[field.key]); }, commit };
       }
       default: return { control: h('span'), read: () => {} };
@@ -261,18 +271,73 @@ HUD.settingsPanel = (function () {
     requestAnimationFrame(tick);
   }
 
-  function buildRow(field) {
-    const { control, read, commit } = controlFor(field);
+  /**
+   * Builds one settings row (label, control, reset button) and records it in a row map.
+   *
+   * @param {{key: string, text: string, test?: boolean, recent?: boolean}} field - the schema entry
+   * @param {Record<string, object>} [map] - where the row is recorded for refreshes; the global panel's by default
+   * @param {(input: HTMLInputElement) => void} [onEdit] - told when a text box takes the focus
+   * @returns {HTMLElement[]} the row, and its recent-path strip when it has one
+   */
+  function buildRow(field, map = rows, onEdit = undefined) {
+    const { control, read, commit } = controlFor(field, onEdit);
     const resetBtn = h('button', { class: 'settings-reset bar-btn icon', title: 'Back to Wallpaper Engine / default', onclick: () => HUD.settings.reset(field.key) }, '\u21BA');
     const extras = [];
     if (field.test) extras.push(h('button', { class: 'bar-btn settings-test', title: 'Fire one beat to preview the glitch at this strength', onclick: testGlitch }, 'Test'));
+    // a widget's show toggle links to that widget's own settings sheet (widgets.js)
+    const widget = map === rows && HUD.widgets ? HUD.widgets.list().find((d) => d.showKey === field.key) : null;
+    if (widget) {
+      extras.push(h('button', {
+        class: 'bar-btn settings-sheet-btn no-drag', title: `${widget.title}: its own settings and status`,
+        onclick: /** @returns {void} swaps this panel for the widget's sheet */ () => { close(); HUD.widgets.openSheet(widget.name); },
+      }, 'Settings\u2026'));
+    }
     const el = h('div', { class: 'settings-row', 'data-key': field.key },
       h('label', { class: 'settings-label' }, field.text),
       h('span', { class: 'settings-control' }, control, ...extras),
       resetBtn);
     const recentEl = field.recent ? h('div', { class: 'settings-recent hidden', 'data-for': field.key }) : null;
-    rows[field.key] = { el, read, resetBtn, field, commit, recentEl };
+    map[field.key] = { el, read, resetBtn, field, commit, recentEl };
     return recentEl ? [el, recentEl] : [el];
+  }
+
+  /**
+   * Re-reads the effective values into a set of rows; marks overrides and hides rows whose condition fails.
+   *
+   * @param {Record<string, {el: HTMLElement, read: () => void, field: object}>} map - the rows
+   * @returns {void}
+   */
+  function refreshRows(map) {
+    const p = HUD.props, o = HUD.settings.get();
+    for (const r of Object.values(map)) {
+      r.read();
+      r.el.classList.toggle('hidden', !isVisible(r.field, p));
+      r.el.classList.toggle('overridden', r.field.key in o);
+      renderRecent(r);
+    }
+  }
+
+  /**
+   * Renders settings rows for any list of schema entries, outside the global panel (a widget's sheet).
+   *
+   * @param {Array<object>} fields - schema entries, the same shape as SCHEMA's
+   * @param {{onEdit?: (input: HTMLInputElement) => void}} [opts] - onEdit: told when a text box takes the focus
+   * @returns {{nodes: HTMLElement[], refresh: () => void, commit: () => void}} the rows to insert, a
+   *   refresh to call when props change, and a commit for typed path boxes (call it on close)
+   * @example
+   * const r = HUD.settingsPanel.renderFields(HUD.widgets.fieldsOf('clock'));
+   * sheetBody.append(...r.nodes); HUD.onProps(r.refresh);
+   */
+  function renderFields(fields, opts = {}) {
+    const map = {};
+    const nodes = fields.flatMap((f) => buildRow(f, map, opts.onEdit || (() => {})));
+    const out = {
+      nodes,
+      refresh: () => refreshRows(map),
+      commit: () => { for (const r of Object.values(map)) if (r.commit) r.commit(); },
+    };
+    out.refresh();
+    return out;
   }
 
   // ---------------------------------------------------------------- lock screen
@@ -306,6 +371,7 @@ HUD.settingsPanel = (function () {
       h('p', { class: 'settings-note' }, 'Changes apply at once and are saved in the companion. They override the Wallpaper Engine properties panel until you next change that property there; ', h('span', { class: 'settings-mark' }, '\u25CF'), ' marks an override, \u21BA drops it.'));
     for (const s of SCHEMA) {
       if (s.group) body.append(h('h3', { class: 'settings-group' }, s.group));
+      else if (HUD.widgets && HUD.widgets.owner(s.key)) continue; // lives in that widget's sheet
       else body.append(...buildRow(s));
       // the glitch only fires on beats, so a wallpaper that never receives audio looks like a
       // slider that does nothing. the panel says why instead of leaving the user to guess: in we,
@@ -334,15 +400,13 @@ HUD.settingsPanel = (function () {
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !panel.classList.contains('hidden')) { e.preventDefault(); close(); } });
   }
 
-  // reflect the effective values and which of them are overrides; rows whose condition fails hide
+  /**
+   * Reflects the effective values and which of them are overrides; rows whose condition fails hide.
+   *
+   * @returns {void}
+   */
   function refresh() {
-    const p = HUD.props, o = HUD.settings.get();
-    for (const r of Object.values(rows)) {
-      r.read();
-      r.el.classList.toggle('hidden', !isVisible(r.field, p));
-      r.el.classList.toggle('overridden', r.field.key in o);
-      renderRecent(r);
-    }
+    refreshRows(rows);
     refreshAudioHint();
   }
   // two silences look alike from the slider and mean different things. no samples for 3s: we's
@@ -432,5 +496,5 @@ HUD.settingsPanel = (function () {
     HUD.onProps(() => { if (!panel.classList.contains('hidden')) refresh(); });
   }
 
-  return { start, open, close, toggle, SCHEMA, audioHintKind, rememberPath, pathLabel, isVisible };
+  return { start, open, close, toggle, SCHEMA, renderFields, audioHintKind, rememberPath, pathLabel, isVisible };
 })();

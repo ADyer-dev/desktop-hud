@@ -10,9 +10,27 @@
  */
 HUD.input = (function () {
   const targets = [];   // { el, onKey(k), onFocus(), onBlur() }
+  const interceptors = []; // (k) => boolean; true consumes a relayed key before the active target sees it
   let active = null;
 
+  /**
+   * Adds a keyboard target: a widget element and its relayed-key handlers.
+   *
+   * @param {{el: HTMLElement, onKey: (k: object) => void, onFocus?: () => void, onBlur?: () => void, accepts?: (t: Element) => boolean, primary?: boolean}} target - the target
+   * @returns {object} the same target, for HUD.input.focus
+   */
   function register(target) { targets.push(target); return target; }
+
+  /**
+   * Adds a function that sees every relayed key first (the widget menu's Shift+F10).
+   *
+   * @param {(k: {vk: number, ch: string, shift: boolean, ctrl: boolean, alt: boolean}) => boolean} fn -
+   *   returns true when it handled the key, which then goes nowhere else
+   * @returns {void}
+   * @example
+   * HUD.input.intercept((k) => k.vk === 93 && openMenu());
+   */
+  function intercept(fn) { interceptors.push(fn); }
 
   function focus(target) {
     if (active === target) return;
@@ -33,11 +51,18 @@ HUD.input = (function () {
   // when nothing is focused). the helper relays this one chord even while capture is off,
   // so win+d then ctrl+` reaches a widget without the mouse.
   const isFocusChord = (k) => k.vk === 192 && k.ctrl && !k.alt;
+  /**
+   * Moves the keyboard to the next (or previous) visible, non-minimized target.
+   *
+   * @param {number} dir - 1 forward, -1 back
+   * @returns {void}
+   */
   function focusNext(dir) {
     // the terminal's hint strip counts uses of this chord like its own (see terminal.js);
     // announced here because both key paths below end up in this function
     document.dispatchEvent(new CustomEvent('hud:focuschord'));
-    const shown = targets.filter((t) => t.el.offsetParent);
+    // a minimized widget (a round button, widgets.js) is skipped until it is restored
+    const shown = targets.filter((t) => t.el.offsetParent && !t.el.classList.contains('minimized'));
     if (!shown.length) return;
     const i = shown.indexOf(active);
     // from nothing, land on the target registered as primary (the terminal)
@@ -45,8 +70,9 @@ HUD.input = (function () {
   }
 
   HUD.on('connected', () => HUD.send({ t: 'capture', on: !!active }));
-  HUD.on('key', (k) => {
+  HUD.on('key', /** @param {{vk: number, shift: boolean, ctrl: boolean, alt: boolean, ch: string}} k - a relayed key @returns {void} */ (k) => {
     if (isFocusChord(k)) { focusNext(k.shift ? -1 : 1); return; }
+    if (interceptors.some((fn) => fn(k))) return;
     if (active) active.onKey(k);
   });
   // native (browser) path for the same chord; capture phase so xterm never sees it
@@ -193,5 +219,5 @@ HUD.input = (function () {
     el.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
-  return { register, focus, blur, terminalSequence, editText, revealCaret, active: () => active };
+  return { register, intercept, focus, blur, terminalSequence, editText, revealCaret, active: () => active };
 })();

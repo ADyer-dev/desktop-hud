@@ -7,8 +7,9 @@
  * Tests: companion/tools/desktop-host.test.mjs
  */
 HUD.desktopHost = (function () {
-  // everything that is part of the HUD rather than the desktop behind it
-  const WIDGETS = '.win, #dock, #status, #settings';
+  // everything that is part of the HUD rather than the desktop behind it. .hud-layer marks the
+  // floating layers over the widgets: the widget menu, the settings sheet, the toasts
+  const WIDGETS = '.win, #dock, #status, #settings, .hud-layer';
 
   /**
    * Decides whether a right-click landed on empty HUD space (the desktop) or on a widget.

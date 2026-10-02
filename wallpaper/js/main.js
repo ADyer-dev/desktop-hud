@@ -55,6 +55,7 @@
   HUD.backgrounds.start(); // the folder shuffle; listens for the companion's state, so before connect
   HUD.settingsPanel.start();
   HUD.windows.start();
+  HUD.widgets.start(); // menus, minimize buttons and sheets for every window (after windows.js)
   HUD.clock.start();
   HUD.calendar.start();
   HUD.media.start();

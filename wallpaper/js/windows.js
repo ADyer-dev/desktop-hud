@@ -228,6 +228,7 @@ HUD.windows = (function () {
    * @returns {void}
    */
   function applyLayout() {
+    syncMinimized();
     const els = wins();
     const rects = layoutRects(els.map((el) => {
       const id = el.dataset.win, m = minOf(el);
@@ -365,8 +366,78 @@ HUD.windows = (function () {
     applyAll();
   }
 
+  // ---------------------------------------------------------------- minimize (issue #11)
+  // a minimized window keeps its rect (restoring puts it back there) and draws only a round
+  // button in its top-right corner (widgets.js adds it, hud.css styles .minimized). which windows
+  // are minimized is saved with the layout, as layout._min = { id: true }
+
+  /**
+   * Tells whether a window is minimized in the saved layout.
+   *
+   * @param {string} id - the window's data-win
+   * @returns {boolean} true when minimized
+   * @example
+   * HUD.windows.isMinimized('pulse'); // false
+   */
+  function isMinimized(id) {
+    return !!(layout._min && layout._min[id]);
+  }
+
+  /**
+   * Marks every window minimized or not, from the saved layout.
+   *
+   * @returns {void}
+   */
+  function syncMinimized() {
+    for (const el of wins()) el.classList.toggle('minimized', isMinimized(el.dataset.win));
+  }
+
+  /**
+   * Minimizes a window to its round button, or restores it, and saves that with the layout.
+   *
+   * @param {string} id - the window's data-win
+   * @param {boolean} on - true minimizes, false restores
+   * @returns {void}
+   * @example
+   * HUD.windows.setMinimized('pulse', true);
+   */
+  function setMinimized(id, on) {
+    if (isMinimized(id) === !!on) return;
+    const min = { ...(layout._min || {}) };
+    if (on) min[id] = true; else delete min[id];
+    layout = { ...layout, _min: min };
+    HUD.send({ t: 'store.set', key: 'layout', value: layout });
+    applyAll();
+    const el = $(`.win[data-win="${id}"]`);
+    if (el) el.dispatchEvent(new Event('win-resized'));
+  }
+
+  /**
+   * Puts one window back at its default spot and size (Reset position in the widget menu).
+   *
+   * @param {string} id - the window's data-win
+   * @returns {void}
+   * @example
+   * HUD.windows.resetOne('pulse');
+   */
+  function resetOne(id) {
+    const next = { ...layout };
+    delete next[id];
+    layout = next;
+    const el = $(`.win[data-win="${id}"]`);
+    if (el) el.style.zIndex = '';
+    applyAll();
+    HUD.send({ t: 'store.set', key: 'layout', value: layout });
+    if (el) el.dispatchEvent(new Event('win-resized'));
+  }
+
+  /**
+   * Puts every window back at its default spot; minimized windows stay minimized.
+   *
+   * @returns {void}
+   */
   function reset() {
-    layout = { _v: LAYOUT_VERSION, _mediaStyle: mediaStyle };
+    layout = { _v: LAYOUT_VERSION, _mediaStyle: mediaStyle, ...(layout._min ? { _min: layout._min } : {}) };
     for (const el of wins()) el.style.zIndex = '';
     zTop = 10;
     applyAll();
@@ -411,5 +482,5 @@ HUD.windows = (function () {
     applyAll();
   }
 
-  return { start, reset, applyAll, setMediaStyle, autoHeight, clampRect, fitRect, layoutRects, upgradeLayout, DEFAULTS, MEDIA_DEFAULTS, LAYOUT_VERSION, MARGIN, GAP };
+  return { start, reset, resetOne, isMinimized, setMinimized, applyAll, setMediaStyle, autoHeight, clampRect, fitRect, layoutRects, upgradeLayout, DEFAULTS, MEDIA_DEFAULTS, LAYOUT_VERSION, MARGIN, GAP };
 })();
