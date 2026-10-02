@@ -129,8 +129,26 @@ and the HUD moves back when it returns.
 3. The HUD covers the desktop icons on its monitor: hide them (right-click the desktop → View →
    Show desktop icons) or delete them.
 4. To see the Windows wallpaper, turn off **Dark Girl background** in the HUD's Settings; a
-   theme, image or video you pick there paints over the wallpaper.
+   theme, image or video you pick there paints over the wallpaper. The glass panels only blur
+   what the HUD paints itself, so for blurred panels give it a background folder (below).
 5. Audio reactivity needs `"audio": { "loopback": true }` in `companion/config.json`.
+
+**Background folder.** The HUD can shuffle the pictures (.jpg, .jpeg, .png, .webp) of one
+folder behind its panels: a random one, then another random one (never the same twice in a
+row) every *Background shuffle (minutes)*, with a 1.5 s crossfade (none when Windows asks for
+reduced motion). The Dark Girl scene, image and video stay off while a folder is set, and the
+shuffle pauses while the HUD is paused. Set the folder in Settings → **Background folder**, or
+give desktop mode a default in `companion/config.json` (a folder typed in Settings wins):
+
+```json
+"backgrounds": { "folder": "C:/Users/you/Pictures/backgrounds" }
+```
+
+The companion reads the folder from its own saved settings, never from the page, and serves
+only image files directly inside it (`/backgrounds/list`, `/backgrounds/image?name=`, both
+token-checked). A folder set only in Wallpaper Engine's own properties panel is not seen by the
+companion; set it in the HUD's Settings. A changed `backgrounds.folder` applies when the HUD
+next reconnects (reload it, or restart the companion).
 
 Right-click on empty HUD space opens the Windows desktop menu with **Display settings** and
 **Personalize** on top. It is the classic menu: *View*, *Sort by* and *Refresh* may be missing

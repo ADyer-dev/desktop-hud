@@ -10,7 +10,10 @@ import { fileURLToPath } from 'node:url';
 
 const SETTINGS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'wallpaper', 'js', 'settings.js');
 const HUD = { $: () => null, h: () => null, settings: { defineDefaults() {}, load() {} }, onProps() {}, input: {} };
-vm.runInNewContext(fs.readFileSync(SETTINGS, 'utf8'), { HUD, document: {}, performance: {} });
+const ctx = vm.createContext({ HUD, document: {}, performance: {} });
+// settings.js asks backgrounds.js whether the theme paints (a background folder turns it off)
+vm.runInContext(fs.readFileSync(path.join(path.dirname(SETTINGS), 'backgrounds.js'), 'utf8'), ctx);
+vm.runInContext(fs.readFileSync(SETTINGS, 'utf8'), ctx);
 const { audioHintKind } = HUD.settingsPanel;
 const ON = { use_theme: true, theme_audio: true };
 
@@ -34,6 +37,10 @@ test('a track playing with nothing loud for more than 8 s: the flat hint', () =>
 test('theme off or sound response off: no hint', () => {
   assert.equal(audioHintKind({ host: 'we', props: { ...ON, use_theme: false }, lastAt: 0, lastLoudAt: 0, playing: false, now: 60000 }), null);
   assert.equal(audioHintKind({ host: 'we', props: { ...ON, theme_audio: false }, lastAt: 0, lastLoudAt: 0, playing: false, now: 60000 }), null);
+});
+
+test('a background folder keeps the theme off, so no audio hint either', () => {
+  assert.equal(audioHintKind({ host: 'desktop', props: { ...ON, background_folder: 'C:/walls' }, lastAt: 0, lastLoudAt: 0, playing: false, now: 60000 }), null);
 });
 
 test('desktop mode has its own hint text that names audio.loopback in companion/config.json', () => {

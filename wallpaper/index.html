@@ -12,6 +12,11 @@
     <div id="bg-layers"></div>
     <img id="bg-image" alt="">
     <video id="bg-video" autoplay muted loop playsinline></video>
+    <!-- background folder shuffle (backgrounds.js): the front image shows, the back one holds the next -->
+    <div id="bg-shuffle">
+      <img class="bg-shuffle-img" alt="">
+      <img class="bg-shuffle-img" alt="">
+    </div>
     <div id="bg-dim"></div>
   </div>
 
@@ -175,6 +180,8 @@
   <script src="js/core.js"></script>
   <script src="js/input.js"></script>
   <script src="js/desktop-host.js"></script>
+  <!-- backgrounds.js: the folder shuffle; settings.js and scene.js read its themeOn -->
+  <script src="js/backgrounds.js"></script>
   <!-- settings.js owns the property schema and must load before any widget reads HUD.props -->
   <script src="js/settings.js"></script>
   <script src="js/scene.js"></script>

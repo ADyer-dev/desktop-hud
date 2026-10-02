@@ -178,7 +178,7 @@ HUD.scene = (function () {
       document.getElementById('bg-girl').src = THEME + (opts.colored ? 'colored' : 'bw') + '.png';
       document.getElementById('bg-earring').style.display = opts.earring ? '' : 'none';
     }
-    const on = HUD.props.use_theme !== false;
+    const on = HUD.backgrounds.themeOn(HUD.props); // a background folder keeps the scene off
     document.body.classList.toggle('themed', on && mode !== 'none');
     document.getElementById('bg-canvas').classList.toggle('on', on && mode === 'webgl');
     document.getElementById('bg-layers').classList.toggle('on', on && mode === 'css');
