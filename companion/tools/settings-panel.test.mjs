@@ -64,6 +64,35 @@ test('pathLabel shows the last two parts of a path', () => {
   assert.equal(pathLabel('D:\\'), 'D:\\');
 });
 
+test('a background folder greys out the theme, image and video rows, but not blur or the folder itself (#20)', () => {
+  const { folderOverrides } = HUD.settingsPanel;
+  const row = (k) => SCHEMA.find((s) => s.key === k);
+  const folder = { use_theme: true, background_folder: 'C:/walls' };
+  for (const k of ['use_theme', 'theme_colored', 'theme_glitch', 'background_image', 'background_video']) {
+    assert.equal(folderOverrides(row(k), folder), true, k);
+    assert.equal(folderOverrides(row(k), { use_theme: true, background_folder: '' }), false, `${k} without a folder`);
+  }
+  for (const k of ['background_blur', 'background_folder', 'background_dim', 'panel_opacity', 'show_clock']) assert.equal(folderOverrides(row(k), folder), false, k);
+});
+
+test('the panel wording names Wallpaper Engine only when the HUD runs in it (#20)', () => {
+  const { panelText } = HUD.settingsPanel;
+  for (const host of ['desktop', 'browser']) {
+    const t = panelText(host);
+    for (const [k, v] of Object.entries(t)) assert.doesNotMatch(v, /Wallpaper Engine/, `${host} ${k}`);
+    assert.match(t.note, /saved in the companion/);
+  }
+  const we = panelText('we');
+  assert.match(we.note, /Wallpaper Engine/);
+  assert.match(we.reset, /Wallpaper Engine/);
+});
+
+test('the wallpaper widget: a show toggle in Widgets; folder and shuffle stay in Look as well as in its sheet', () => {
+  assert.ok(groupKeys('Widgets').includes('show_wallpaper'));
+  assert.equal(SCHEMA.find((s) => s.key === 'show_wallpaper').value, true);
+  for (const k of ['background_folder', 'background_shuffle_minutes']) assert.equal(SCHEMA.find((s) => s.key === k).alsoInPanel, true, k);
+});
+
 test('the blur row shows for a background folder even with the theme on', () => {
   const blur = SCHEMA.find((s) => s.key === 'background_blur');
   assert.equal(isVisible(blur, { use_theme: true, background_folder: '' }), false);

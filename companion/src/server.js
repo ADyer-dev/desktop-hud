@@ -144,6 +144,7 @@ function snapshot() {
     layout: store.data.layout,
     ui: store.data.ui,
     settings: store.data.settings, // the in-hud settings panel's overrides (wallpaper/js/settings.js)
+    wallpaper: store.data.wallpaper, // the wallpaper widget's favourites, hidden pictures and pause (wallpaper-widget.js)
     nowPlaying: helper.nowPlaying,
     art: helper.art,
     notifs: notifs.items,

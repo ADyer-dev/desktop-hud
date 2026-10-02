@@ -174,6 +174,27 @@
       </div>
     </section>
 
+    <!-- wallpaper: the background folder's controller (wallpaper-widget.js fills it); the
+         buttons carry data-wp and their glyphs come from the script -->
+    <section class="win" data-win="wallpaper" id="w-wallpaper" data-minw="200" data-minh="100">
+      <header class="win-bar">
+        <span class="win-title">Wallpaper</span><span class="count" id="wp-count"></span>
+        <span class="spacer"></span>
+        <span class="pulse-status" id="wp-status"></span>
+      </header>
+      <div class="win-body wp-body">
+        <div class="wp-name" id="wp-name"></div>
+        <div class="wp-controls">
+          <button class="bar-btn icon" data-wp="prev" title="Previous picture" aria-label="Previous picture"></button>
+          <button class="bar-btn icon" data-wp="pause" title="Pause shuffle" aria-label="Pause shuffle" aria-pressed="false"></button>
+          <button class="bar-btn icon" data-wp="next" title="Next picture (Ctrl+Alt+Right)" aria-label="Next picture"></button>
+          <span class="spacer"></span>
+          <button class="bar-btn icon" data-wp="fav" title="Favourite: shown more often" aria-label="Favourite" aria-pressed="false"></button>
+          <button class="bar-btn icon" data-wp="hide" title="Hide from the rotation" aria-label="Hide from the rotation"></button>
+        </div>
+      </div>
+    </section>
+
     <!-- waiting on you: open decisions from airhub (decide.js fills it); a click on the body opens
          the airhub decide page through the companion -->
     <section class="win" data-win="decide" id="w-decide" data-minw="200" data-minh="160">
@@ -226,6 +247,7 @@
   <script src="js/toast.js"></script>
   <script src="js/widgets.js"></script>
   <script src="js/clock.js"></script>
+  <script src="js/wallpaper-widget.js"></script>
   <script src="js/calendar.js"></script>
   <script src="js/media.js"></script>
   <script src="js/issues.js"></script>

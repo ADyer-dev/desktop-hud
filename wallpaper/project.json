@@ -42,7 +42,8 @@
       "show_notifications": { "order": 20, "text": "Widget: notifications", "type": "bool", "value": true },
       "show_terminal": { "order": 21, "text": "Widget: terminal", "type": "bool", "value": true },
       "show_pulse": { "order": 22, "text": "Widget: pulse", "type": "bool", "value": true },
-      "show_decide": { "order": 23, "text": "Widget: waiting on you", "type": "bool", "value": true }
+      "show_decide": { "order": 23, "text": "Widget: waiting on you", "type": "bool", "value": true },
+      "show_wallpaper": { "order": 24, "text": "Widget: wallpaper", "type": "bool", "value": true }
     }
   }
 }

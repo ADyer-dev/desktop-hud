@@ -53,6 +53,7 @@
   // no companion to talk to, so no widget starts and nothing connects
   if (HUD.still) return;
   HUD.backgrounds.start(); // the folder shuffle; listens for the companion's state, so before connect
+  HUD.wallpaperWidget.start(); // its controller widget: buttons, Ctrl+Alt+Right, show/idle
   HUD.settingsPanel.start();
   HUD.windows.start();
   HUD.widgets.start(); // menus, minimize buttons and sheets for every window (after windows.js)

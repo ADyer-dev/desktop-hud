@@ -40,6 +40,7 @@ You can call `register` again: each call merges over the earlier ones. A window 
 ## Settings entries
 
 - **A string** is a key in the `SCHEMA` of `settings.js`. Use a string for a setting that is also a Wallpaper Engine property. The entry stays in `SCHEMA`, so `tools/check-props.mjs` still checks it against `project.json`. The global panel does not show that row. The row is in the widget's sheet.
+- **A string whose `SCHEMA` entry has `alsoInPanel: true`** shows in the widget's sheet and stays in the global panel too. The wallpaper widget uses it for `background_folder` and `background_shuffle_minutes`.
 - **An object** is a HUD-only setting, with the same shape as a `SCHEMA` entry (`{ key, text, type, value, ... }`). The registry defines its default. A Wallpaper Engine property never uses an object entry.
 
 Both kinds save through `HUD.settings` (the companion store), in the same way as the global panel.

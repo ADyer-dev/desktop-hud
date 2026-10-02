@@ -44,25 +44,78 @@ HUD.backgrounds = (function () {
   }
 
   /**
-   * Picks a random picture that is not the one on screen, while there is another.
+   * Gives every picture weight 1: none hidden, none favoured.
+   *
+   * @returns {number} 1
+   */
+  const EVEN = () => 1;
+
+  /**
+   * Picks a random picture that is not the one on screen, while there is another. A weight of 0
+   * takes a picture out (hidden); a higher weight makes it come more often (a favourite).
    *
    * @param {string[]} list - picture names
    * @param {string|null} current - the name on screen, or null
    * @param {() => number} [random] - a number in [0, 1); Math.random by default
-   * @returns {string|null} a name; the only name when the list has one; null for an empty list
+   * @param {(name: string) => number} [weight] - a picture's weight, 0 or more; 1 each by default
+   * @returns {string|null} a name; the only eligible name when there is one; null when none is eligible
    * @example
    * HUD.backgrounds.pickNext(['a.jpg', 'b.jpg'], 'a.jpg'); // 'b.jpg'
    */
-  function pickNext(list, current, random = Math.random) {
-    if (!list.length) return null;
-    const pool = list.length > 1 ? list.filter((n) => n !== current) : list;
-    if (!pool.length) return list[0];
-    return pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
+  function pickNext(list, current, random = Math.random, weight = EVEN) {
+    const eligible = list.filter((n) => weight(n) > 0);
+    if (!eligible.length) return null;
+    const pool = eligible.length > 1 ? eligible.filter((n) => n !== current) : eligible;
+    const total = pool.reduce((s, n) => s + weight(n), 0);
+    let r = random() * total;
+    for (const n of pool) { r -= weight(n); if (r < 0) return n; }
+    return pool[pool.length - 1];
   }
 
-  // a picture whose mean brightness (0..1, after the dim setting) is above this counts as
-  // bright: the glass darkens and frameless text gets a stronger shadow (hud.css html.bg-bright)
+  // a region whose mean brightness (0..1, after the dim setting) is above this counts as bright:
+  // the glass of the widget over it darkens and its text gets a stronger shadow (hud.css .win.bg-bright)
   const BRIGHT = 0.45;
+  const FAVORITE_WEIGHT = 3; // a favourite comes about three times as often as another picture
+  const HISTORY = 50; // pictures kept for previous
+
+  /**
+   * Gives the part of a picture that object-fit: cover shows on a screen (centred).
+   *
+   * @param {number} iw - picture width in px
+   * @param {number} ih - picture height in px
+   * @param {number} vw - screen width in css px
+   * @param {number} vh - screen height in css px
+   * @returns {{sx: number, sy: number, sw: number, sh: number}|null} the source rect in picture px; null without sizes
+   * @example
+   * HUD.backgrounds.coverCrop(4000, 1000, 1600, 900); // { sx: 1111.1, sy: 0, sw: 1777.8, sh: 1000 }
+   */
+  function coverCrop(iw, ih, vw, vh) {
+    if (!(iw > 0 && ih > 0 && vw > 0 && vh > 0)) return null;
+    const scale = Math.max(vw / iw, vh / ih);
+    const sw = vw / scale, sh = vh / scale;
+    return { sx: (iw - sw) / 2, sy: (ih - sh) / 2, sw, sh };
+  }
+
+  /**
+   * Gives the mean brightness of the grid cells under a screen rect. The grid is the picture as
+   * it shows on screen, drawn small (one cell per few dozen css px).
+   *
+   * @param {{data: ArrayLike<number>, w: number, h: number}|null} grid - rgba bytes and the grid size
+   * @param {{x: number, y: number, w: number, h: number}} rect - the region in css px
+   * @param {{w: number, h: number}} view - the screen in css px
+   * @returns {number|null} 0 (black) to 1 (white); null without a grid or for a rect off screen
+   * @example
+   * HUD.backgrounds.regionLuma(grid, el.getBoundingClientRect(), { w: innerWidth, h: innerHeight });
+   */
+  function regionLuma(grid, rect, view) {
+    if (!grid || !(view.w > 0 && view.h > 0)) return null;
+    const x0 = Math.max(0, Math.floor((rect.x / view.w) * grid.w)), x1 = Math.min(grid.w, Math.ceil(((rect.x + rect.w) / view.w) * grid.w));
+    const y0 = Math.max(0, Math.floor((rect.y / view.h) * grid.h)), y1 = Math.min(grid.h, Math.ceil(((rect.y + rect.h) / view.h) * grid.h));
+    if (x1 <= x0 || y1 <= y0) return null;
+    const px = [];
+    for (let y = y0; y < y1; y++) for (let i = (y * grid.w + x0) * 4; i < (y * grid.w + x1) * 4; i++) px.push(grid.data[i]);
+    return lumaOf(px);
+  }
 
   /**
    * Gives the mean brightness of rgba pixels (Rec. 709 weights on the stored values).
@@ -107,23 +160,39 @@ HUD.backgrounds = (function () {
   }
 
   /**
+   * @typedef {{folder: string, current: string|null, held: boolean, count: number, canPrev: boolean}} ShuffleState
+   */
+
+  /**
    * Creates the shuffle timer and pick logic, independent of the DOM.
    *
    * @param {{now: () => number, setTimeout: (fn: () => void, ms: number) => unknown, clearTimeout: (id: unknown) => void,
    *   random: () => number, list: () => Promise<string[]>, show: (name: string) => Promise<boolean>,
-   *   preload: (name: string) => void, clear: () => void}} env - clock, randomness, and the page actions:
-   *   list the folder, show a picture (false when it fails to load), preload the next one, clear the background
-   * @returns {{setConfig: (c: {folder: unknown, minutes: unknown}) => void, pause: () => void, resume: () => void, next: () => void}}
+   *   preload: (name: string) => void, clear: () => void, weight?: (name: string) => number, changed?: () => void}} env -
+   *   clock, randomness, and the page actions: list the folder, show a picture (false when it fails
+   *   to load), preload the next one, clear the background; weight: 0 hides a picture, more than 1
+   *   favours it (1 each when left out); changed: told after the picture, the hold or the list changed
+   * @returns {{setConfig: (c: {folder: unknown, minutes: unknown}) => void, pause: () => void, resume: () => void,
+   *   next: () => void, prev: () => void, show: (name: string) => void, hold: (on: boolean) => void, state: () => ShuffleState}}
    *   setConfig applies the folder and interval settings; pause/resume follow the page's visibility;
-   *   next changes the picture now
+   *   next changes the picture now; prev goes back one picture; show puts a listed picture on screen;
+   *   hold stops the timer until released (the widget's pause); state reports what is on screen
    * @example
    * const s = HUD.backgrounds.createShuffler(env);
    * s.setConfig({ folder: 'C:/walls', minutes: 15 });
    */
   function createShuffler(env) {
+    const weight = typeof env.weight === 'function' ? env.weight : EVEN;
+    /**
+     * Tells the page that what the widget shows may have changed.
+     *
+     * @returns {void}
+     */
+    const changed = () => { if (typeof env.changed === 'function') env.changed(); };
     let folder = '', interval = DEFAULT_MINUTES * 60000;
-    let list = [], current = null, next = null;
-    let timer = null, dueAt = 0, remaining = null, paused = false, gen = 0;
+    let list = [], current = null, next = null, history = [];
+    let timer = null, dueAt = 0, remaining = null, paused = false, held = false, gen = 0;
+    let running = false, queued = null; // one step at a time; the newest request waits for it
 
     /**
      * Stops the pending change, if any.
@@ -144,9 +213,30 @@ HUD.backgrounds = (function () {
      */
     function schedule(ms) {
       stopTimer();
-      if (paused) { remaining = ms; return; }
+      if (paused || held) { remaining = ms; return; }
       dueAt = env.now() + ms;
-      timer = env.setTimeout(() => { timer = null; step(gen); }, ms);
+      timer = env.setTimeout(() => { timer = null; run(); }, ms);
+    }
+
+    /**
+     * Holds the running timer, keeping how long is left (the page hid, or the widget paused).
+     *
+     * @returns {void}
+     */
+    function suspend() {
+      if (timer === null) return;
+      const left = Math.max(0, dueAt - env.now());
+      stopTimer();
+      remaining = left;
+    }
+
+    /**
+     * Runs the rest of the held interval once neither the page nor the widget holds it.
+     *
+     * @returns {void}
+     */
+    function unsuspend() {
+      if (!paused && !held && remaining !== null) schedule(remaining);
     }
 
     /**
@@ -163,29 +253,55 @@ HUD.backgrounds = (function () {
     }
 
     /**
-     * Shows the preloaded picture (or a random one), preloads the one after it and schedules the next change.
+     * Runs one step now, or after the step in flight (only the newest waiting request is kept).
+     *
+     * @param {string} [forced] - a picture to show instead of a random one (previous, undo)
+     * @returns {Promise<void>} resolves when this step and any queued one are done
+     */
+    async function run(forced) {
+      if (running) { queued = { forced }; return; }
+      running = true;
+      try { await step(gen, forced); } finally { running = false; }
+      if (queued) { const q = queued; queued = null; await run(q.forced); }
+    }
+
+    /**
+     * Shows the given, the preloaded or a random picture, preloads the one after it and
+     * schedules the next change.
      *
      * @param {number} g - the generation this step belongs to
+     * @param {string} [forced] - a picture to show first; a random one when it fails
      * @returns {Promise<void>} resolves when done
      */
-    async function step(g) {
+    async function step(g, forced) {
+      if (!folder) return;
       let fresh = false;
-      if (!list.length) { await refresh(g); fresh = true; if (g !== gen) return; }
-      let cand = next && list.includes(next) ? next : pickNext(list, current, env.random);
+      if (!list.length) { await refresh(g); fresh = true; if (g !== gen) return; changed(); }
+      let cand = forced || (next && list.includes(next) && weight(next) > 0 ? next : pickNext(list, current, env.random, weight));
       next = null;
       while (cand) {
         const ok = await env.show(cand);
         if (g !== gen) return;
-        if (ok) { current = cand; break; }
+        if (ok) { current = cand; history = [...history, cand].slice(-HISTORY); break; }
         list = list.filter((n) => n !== cand);
-        cand = pickNext(list, current, env.random);
+        cand = pickNext(list, current, env.random, weight);
       }
+      changed();
       // listed again after each change, so pictures added to the folder join the shuffle
-      if (!fresh) { await refresh(g); if (g !== gen) return; }
-      next = pickNext(list, current, env.random);
+      if (!fresh) { await refresh(g); if (g !== gen) return; changed(); }
+      preloadNext();
+      schedule(interval);
+    }
+
+    /**
+     * Picks and preloads the picture after the one on screen.
+     *
+     * @returns {void}
+     */
+    function preloadNext() {
+      next = pickNext(list, current, env.random, weight);
       if (next === current) next = null;
       if (next) env.preload(next);
-      schedule(interval);
     }
 
     /**
@@ -202,9 +318,9 @@ HUD.backgrounds = (function () {
         interval = ms;
         gen++;
         stopTimer();
-        list = []; current = null; next = null;
-        if (!f) { env.clear(); return; }
-        step(gen);
+        list = []; current = null; next = null; history = []; queued = null;
+        if (!f) { env.clear(); changed(); return; }
+        run();
         return;
       }
       if (ms === interval) return;
@@ -220,22 +336,32 @@ HUD.backgrounds = (function () {
     function pause() {
       if (paused) return;
       paused = true;
-      if (timer !== null) {
-        const left = Math.max(0, dueAt - env.now());
-        stopTimer();
-        remaining = left;
-      }
+      suspend();
     }
 
     /**
-     * Runs the rest of the held interval.
+     * Runs the rest of the held interval (unless the widget holds the shuffle too).
      *
      * @returns {void}
      */
     function resume() {
       if (!paused) return;
       paused = false;
-      if (remaining !== null) schedule(remaining);
+      unsuspend();
+    }
+
+    /**
+     * Holds the shuffle until released (the widget's pause button); a release starts a full interval.
+     *
+     * @param {boolean} on - true holds, false releases
+     * @returns {void}
+     */
+    function hold(on) {
+      if (held === !!on) return;
+      held = !!on;
+      if (held) suspend();
+      else if (remaining !== null) { remaining = interval; unsuspend(); }
+      changed();
     }
 
     /**
@@ -246,14 +372,217 @@ HUD.backgrounds = (function () {
     function nextNow() {
       if (!folder) return;
       stopTimer();
-      step(gen);
+      run();
     }
 
-    return { setConfig, pause, resume, next: nextNow };
+    /**
+     * Goes back to the picture shown before the one on screen.
+     *
+     * @returns {void}
+     */
+    function prev() {
+      if (!folder || history.length < 2) return;
+      history = history.slice(0, -1);
+      const back = history[history.length - 1];
+      history = history.slice(0, -1); // shown again, it is pushed back on
+      stopTimer();
+      run(back);
+    }
+
+    /**
+     * Puts a listed picture on screen now (Undo after hiding it).
+     *
+     * @param {string} name - the picture
+     * @returns {void}
+     */
+    function showNow(name) {
+      if (!folder || !list.includes(name)) return;
+      stopTimer();
+      run(name);
+    }
+
+    /**
+     * Reports what the widget shows: folder, picture on screen, hold, eligible count, previous possible.
+     *
+     * @returns {ShuffleState} the state
+     */
+    function state() {
+      return { folder, current, held, count: list.filter((n) => weight(n) > 0).length, canPrev: history.length > 1 };
+    }
+
+    return { setConfig, pause, resume, hold, next: nextNow, prev, show: showNow, state };
+  }
+
+  // ---------------------------------------------------------------- favourites, hidden, pause (#12)
+  // kept in the companion store under `wallpaper` ({ favorites, hidden: file name -> true, paused }),
+  // keyed by file name only, so a picture keeps its mark when the folder moves
+  let marks = { favorites: {}, hidden: {}, paused: false };
+  /** @type {Array<() => void>} */
+  const listeners = [];
+  let folderErr = null;
+  let shuffler = null;
+
+  /**
+   * Cleans a stored wallpaper record: only names set to true survive, paused is a boolean.
+   *
+   * @param {unknown} v - the store value
+   * @returns {{favorites: Record<string, true>, hidden: Record<string, true>, paused: boolean}} the record
+   * @example
+   * HUD.backgrounds.cleanMarks({ hidden: { 'a.jpg': true, b: 'yes' } }); // { favorites: {}, hidden: { 'a.jpg': true }, paused: false }
+   */
+  function cleanMarks(v) {
+    const o = v && typeof v === 'object' ? v : {};
+    /**
+     * Keeps the entries of one name map whose value is true.
+     *
+     * @param {unknown} m - the stored map
+     * @returns {Record<string, true>} the clean map
+     */
+    const names = (m) => Object.fromEntries(Object.entries(m && typeof m === 'object' ? m : {}).filter(([, x]) => x === true));
+    return { favorites: names(o.favorites), hidden: names(o.hidden), paused: o.paused === true };
   }
 
   /**
-   * In desktop mode, takes the companion's backgrounds.folder (config.json) as the setting's default.
+   * Tells whether a picture is hidden from the rotation.
+   *
+   * @param {string} name - file name
+   * @returns {boolean} true when hidden
+   */
+  const isHidden = (name) => Object.hasOwn(marks.hidden, name);
+
+  /**
+   * Tells whether a picture is a favourite.
+   *
+   * @param {string} name - file name
+   * @returns {boolean} true when a favourite
+   */
+  const isFavorite = (name) => Object.hasOwn(marks.favorites, name);
+
+  /**
+   * Weighs a picture for the shuffle: 0 when hidden, more for a favourite, else 1.
+   *
+   * @param {string} name - file name
+   * @returns {number} the weight
+   */
+  const weightOf = (name) => (isHidden(name) ? 0 : isFavorite(name) ? FAVORITE_WEIGHT : 1);
+
+  /**
+   * Tells every listener (the wallpaper widget, the settings rows) that something changed.
+   *
+   * @returns {void}
+   */
+  function notify() {
+    for (const fn of listeners) { try { fn(); } catch (e) { console.error(e); } }
+  }
+
+  /**
+   * Adds a listener for changes of the picture, the hold, the marks or the folder error.
+   *
+   * @param {() => void} fn - called after each change
+   * @returns {void}
+   * @example
+   * HUD.backgrounds.onChange(render);
+   */
+  function onChange(fn) { listeners.push(fn); }
+
+  /**
+   * Saves the marks to the companion store and tells the listeners.
+   *
+   * @returns {void}
+   */
+  function saveMarks() {
+    HUD.send({ t: 'store.set', key: 'wallpaper', value: marks });
+    notify();
+  }
+
+  /**
+   * Takes marks from the companion (state snapshot or another client's store write).
+   *
+   * @param {unknown} v - the stored record
+   * @returns {void}
+   */
+  function applyMarks(v) {
+    marks = cleanMarks(v);
+    if (shuffler) shuffler.hold(marks.paused);
+    notify();
+  }
+
+  /**
+   * Returns a copy of a name map with one name set or removed.
+   *
+   * @param {Record<string, true>} m - the map
+   * @param {string} name - file name
+   * @param {boolean} on - true sets, false removes
+   * @returns {Record<string, true>} the new map
+   */
+  function withName(m, name, on) {
+    const next = { ...m };
+    if (on) next[name] = true; else delete next[name];
+    return next;
+  }
+
+  /**
+   * Marks a picture as a favourite (shown about three times as often), or unmarks it.
+   *
+   * @param {string} name - file name
+   * @param {boolean} on - true marks, false unmarks
+   * @returns {void}
+   * @example
+   * HUD.backgrounds.setFavorite('beach.jpg', true);
+   */
+  function setFavorite(name, on) {
+    if (typeof name !== 'string' || !name || isFavorite(name) === !!on) return;
+    marks = { ...marks, favorites: withName(marks.favorites, name, !!on) };
+    saveMarks();
+  }
+
+  /**
+   * Hides a picture from the rotation, or puts it back. Hiding the picture on screen does not
+   * change it; the caller moves on (HUD.backgrounds.next).
+   *
+   * @param {string} name - file name
+   * @param {boolean} on - true hides, false puts back
+   * @returns {void}
+   * @example
+   * HUD.backgrounds.setHidden('city.png', true);
+   */
+  function setHidden(name, on) {
+    if (typeof name !== 'string' || !name || isHidden(name) === !!on) return;
+    marks = { ...marks, hidden: withName(marks.hidden, name, !!on) };
+    saveMarks();
+  }
+
+  /**
+   * Holds the shuffle (the widget's pause) or releases it; saved, so a reload keeps it.
+   *
+   * @param {boolean} [on] - true holds, false releases; toggles when left out
+   * @returns {void}
+   * @example
+   * HUD.backgrounds.hold(); // pause or resume
+   */
+  function hold(on) {
+    const v = on === undefined ? !marks.paused : !!on;
+    if (v === marks.paused) return;
+    marks = { ...marks, paused: v };
+    if (shuffler) shuffler.hold(v);
+    saveMarks();
+  }
+
+  /**
+   * Records why the folder cannot be shuffled (the companion's own words), or clears it.
+   *
+   * @param {string|null} text - the reason; null clears it
+   * @returns {void}
+   */
+  function setFolderError(text) {
+    if (folderErr === text) return;
+    folderErr = text;
+    notify();
+  }
+
+  /**
+   * In desktop mode, takes the companion's backgrounds.folder (config.json) as the setting's
+   * default; everywhere, takes the widget's marks from the store.
    *
    * @returns {void}
    * @example
@@ -261,22 +590,26 @@ HUD.backgrounds = (function () {
    */
   function listen() {
     HUD.on('state', onState);
+    HUD.on('store', /** @param {{key: string, value: unknown}} m - another client's store write @returns {void} */ (m) => { if (m.key === 'wallpaper') applyMarks(m.value); });
   }
 
   /**
-   * Takes backgroundsFolder from the companion's state snapshot as the default, in desktop mode only.
+   * Takes backgroundsFolder from the companion's state snapshot as the default (desktop mode
+   * only) and the wallpaper marks when the companion has them.
    *
-   * @param {{backgroundsFolder?: unknown}} m - the state message
+   * @param {{backgroundsFolder?: unknown, wallpaper?: unknown}} m - the state message
    * @returns {void}
    */
   function onState(m) {
     if (HUD.host === 'desktop' && typeof m.backgroundsFolder === 'string') HUD.settings.setBase('background_folder', m.backgroundsFolder.trim());
+    if (m.wallpaper !== undefined) applyMarks(m.wallpaper);
   }
 
-  let shuffler = null;
+  const GRID_W = 64; // the picture is measured as a 64-cell-wide grid at the screen's shape
 
   /**
-   * Binds the shuffle to #bg-shuffle, the settings and the page's visibility.
+   * Binds the shuffle to #bg-shuffle, the settings and the page's visibility, and keeps each
+   * widget's bright mark in step with the region of the picture behind it.
    *
    * @returns {void}
    * @example
@@ -288,34 +621,84 @@ HUD.backgrounds = (function () {
     const imgs = [...box.querySelectorAll('img')];
     let front = 0;
     let preloading = null; // { name, ok: Promise<boolean> } for the back image
-    let luma = null; // brightness of the picture on screen, null when unknown or none
+    let grid = null; // the picture on screen at the screen's shape, small (regionLuma); null when unknown or none
+    let shown = null; // the image element in front
     const root = document.documentElement;
+    const hudEl = document.getElementById('hud');
 
     /**
-     * Measures a loaded picture's mean brightness from a tiny copy of it.
+     * Draws a loaded picture small, cropped the way object-fit: cover shows it on this screen.
      *
      * @param {HTMLImageElement} img - a decoded image
-     * @returns {number|null} lumaOf the picture; null when the canvas may not be read (another origin)
+     * @returns {{data: Uint8ClampedArray, w: number, h: number}|null} the grid; null when the
+     *   canvas may not be read (another origin) or the sizes are unknown
      */
     const measure = (img) => {
       try {
+        const crop = coverCrop(img.naturalWidth, img.naturalHeight, innerWidth, innerHeight);
+        if (!crop) return null;
         const c = document.createElement('canvas');
-        c.width = 32; c.height = 18;
+        c.width = GRID_W; c.height = Math.max(1, Math.round((GRID_W * innerHeight) / innerWidth));
         const g = c.getContext('2d', { willReadFrequently: true });
-        g.drawImage(img, 0, 0, c.width, c.height);
-        return lumaOf(g.getImageData(0, 0, c.width, c.height).data);
+        g.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, c.width, c.height);
+        return { data: g.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height };
       } catch { return null; }
     };
     /**
-     * Marks the page for the glass styles: bg-photo while a picture shows, bg-bright while it reads as bright.
+     * Marks each widget bg-bright while the region of the picture behind it reads as bright.
+     *
+     * @param {boolean} on - whether a picture shows
+     * @returns {void}
+     */
+    const toneWidgets = (on) => {
+      const view = { w: innerWidth, h: innerHeight };
+      for (const el of document.querySelectorAll('.win[data-win]')) {
+        const r = el.getBoundingClientRect();
+        const l = on && r.width > 0 ? regionLuma(grid, { x: r.left, y: r.top, w: r.width, h: r.height }, view) : null;
+        el.classList.toggle('bg-bright', on && isBright(l, HUD.props.background_dim));
+      }
+    };
+    /**
+     * Marks the page bg-photo while a picture shows, and each widget over a bright region bg-bright.
      *
      * @param {boolean} on - whether a picture shows
      * @returns {void}
      */
     const tone = (on) => {
       root.classList.toggle('bg-photo', on);
-      root.classList.toggle('bg-bright', on && isBright(luma, HUD.props.background_dim));
+      toneWidgets(on);
     };
+
+    // a widget that moves, resizes, hides, shows or minimizes is measured again. only a window's
+    // own rect and show classes count: the clock rewrites its style every frame (--ca)
+    const sigs = new WeakMap();
+    let retone = null;
+    /**
+     * Describes what of a window decides the region behind it.
+     *
+     * @param {HTMLElement} el - a .win
+     * @returns {string} rect and show state
+     */
+    const sig = (el) => [el.style.left, el.style.top, el.style.width, el.style.height, ...['hidden', 'minimized', 'idle', 'collapsed'].map((c) => el.classList.contains(c))].join('|');
+    if (hudEl && typeof MutationObserver === 'function') {
+      new MutationObserver(/** @param {MutationRecord[]} records - the changes @returns {void} */ (records) => {
+        let moved = false;
+        for (const r of records) {
+          const el = r.target;
+          if (!(el instanceof HTMLElement) || el.parentElement !== hudEl || !el.matches('.win[data-win]')) continue;
+          const s = sig(el);
+          if (sigs.get(el) !== s) { sigs.set(el, s); moved = true; }
+        }
+        if (!moved) return;
+        clearTimeout(retone);
+        retone = setTimeout(() => { if (box.classList.contains('on')) toneWidgets(true); }, 120);
+      }).observe(hudEl, { subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+    }
+    addEventListener('resize', /** @returns {void} the crop changes with the screen's shape */ () => {
+      if (!shown || !box.classList.contains('on')) return;
+      grid = measure(shown);
+      tone(true);
+    });
 
     /**
      * Loads a picture into an image element and waits until it can be drawn.
@@ -358,8 +741,11 @@ HUD.backgrounds = (function () {
        */
       clearTimeout: (id) => clearTimeout(id),
       random: Math.random,
+      weight: weightOf,
+      changed: notify,
       /**
-       * Asks the companion for the folder's picture names.
+       * Asks the companion for the folder's picture names; a refusal or an empty folder becomes
+       * the folder error the settings rows and the widget show.
        *
        * @returns {Promise<string[]>} the names
        * @throws {Error} when the companion refuses (no folder, missing folder) or is offline
@@ -367,8 +753,15 @@ HUD.backgrounds = (function () {
       async list() {
         const r = await fetch(HUD.companionUrl('/backgrounds/list'), { cache: 'no-store' });
         const j = await r.json().catch(() => ({}));
-        if (!r.ok) { console.warn(`backgrounds: ${j.error || r.status}`); throw new Error(j.error || String(r.status)); }
-        return Array.isArray(j.images) ? j.images.filter((n) => typeof n === 'string') : [];
+        if (!r.ok) {
+          const reason = typeof j.error === 'string' && j.error ? j.error : `the companion answered ${r.status}`;
+          console.warn(`backgrounds: ${reason}`);
+          setFolderError(reason);
+          throw new Error(reason);
+        }
+        const images = Array.isArray(j.images) ? j.images.filter((n) => typeof n === 'string') : [];
+        setFolderError(images.length ? null : 'no pictures in that folder: it needs .jpg, .jpeg, .png or .webp files');
+        return images;
       },
       /**
        * Loads the next picture into the back image.
@@ -394,7 +787,8 @@ HUD.backgrounds = (function () {
         imgs[front].classList.remove('front');
         front = 1 - front;
         box.classList.add('on');
-        luma = measure(back);
+        shown = back;
+        grid = measure(back);
         tone(true);
         // the old picture stays in the back image until the fade ends; only then may a preload replace it
         await new Promise((r) => setTimeout(r, fadeMs()));
@@ -409,10 +803,12 @@ HUD.backgrounds = (function () {
         preloading = null;
         box.classList.remove('on');
         for (const img of imgs) { img.classList.remove('front'); img.removeAttribute('src'); }
-        luma = null;
+        grid = null;
+        shown = null;
         tone(false);
       },
     });
+    shuffler.hold(marks.paused);
 
     // the minutes slider fires on every step and a typed folder must reach the companion's store
     // before the list is asked for, so settings apply after a short quiet spell
@@ -430,7 +826,10 @@ HUD.backgrounds = (function () {
     function onProps(p) {
       if (box.classList.contains('on')) tone(true); // the dim setting moves the bright line
       clearTimeout(debounce);
-      debounce = setTimeout(() => shuffler.setConfig({ folder: p.background_folder, minutes: p.background_shuffle_minutes }), 300);
+      debounce = setTimeout(() => {
+        if (!hasFolder(p)) setFolderError(null);
+        shuffler.setConfig({ folder: p.background_folder, minutes: p.background_shuffle_minutes });
+      }, 300);
     }
 
     /**
@@ -452,5 +851,76 @@ HUD.backgrounds = (function () {
    */
   function next() { if (shuffler) shuffler.next(); }
 
-  return { start, listen, next, hasFolder, themeOn, pickNext, createShuffler, lumaOf, isBright, FADE_MS };
+  /**
+   * Goes back to the picture shown before (no-op without one).
+   *
+   * @returns {void}
+   * @example
+   * HUD.backgrounds.prev();
+   */
+  function prev() { if (shuffler) shuffler.prev(); }
+
+  /**
+   * Puts a listed picture on screen now.
+   *
+   * @param {string} name - file name
+   * @returns {void}
+   * @example
+   * HUD.backgrounds.show('beach.jpg');
+   */
+  function show(name) { if (shuffler) shuffler.show(name); }
+
+  /**
+   * Names the picture on screen.
+   *
+   * @returns {string|null} its file name; null without one
+   * @example
+   * HUD.backgrounds.current(); // 'beach.jpg'
+   */
+  function current() { return shuffler ? shuffler.state().current : null; }
+
+  /**
+   * Counts the pictures in the rotation (listed and not hidden).
+   *
+   * @returns {number} the count; 0 before the folder is listed
+   */
+  function count() { return shuffler ? shuffler.state().count : 0; }
+
+  /**
+   * Tells whether the widget holds the shuffle.
+   *
+   * @returns {boolean} true while paused
+   */
+  function isHeld() { return marks.paused; }
+
+  /**
+   * Tells whether there is a picture to go back to.
+   *
+   * @returns {boolean} true when prev() would change the picture
+   */
+  function canPrev() { return shuffler ? shuffler.state().canPrev : false; }
+
+  /**
+   * Gives why the folder cannot be shuffled, in the companion's words.
+   *
+   * @returns {string|null} the reason; null when the folder is fine or not set
+   * @example
+   * HUD.backgrounds.folderError(); // 'the background folder does not exist or is not a folder: ...'
+   */
+  function folderError() { return folderErr; }
+
+  /**
+   * Gives a copy of the saved marks.
+   *
+   * @returns {{favorites: Record<string, true>, hidden: Record<string, true>, paused: boolean}} the marks
+   * @example
+   * Object.keys(HUD.backgrounds.marks().hidden).length; // how many pictures are hidden
+   */
+  function marksCopy() { return { favorites: { ...marks.favorites }, hidden: { ...marks.hidden }, paused: marks.paused }; }
+
+  return {
+    start, listen, next, prev, show, hold, isHeld, current, count, canPrev, folderError, onChange, marks: marksCopy,
+    isFavorite, setFavorite, isHidden, setHidden, cleanMarks,
+    hasFolder, themeOn, pickNext, createShuffler, lumaOf, isBright, coverCrop, regionLuma, FADE_MS,
+  };
 })();
