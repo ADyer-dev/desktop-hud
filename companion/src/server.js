@@ -23,6 +23,7 @@ import { DecideFeed, pollMinutesFrom } from './decide.js';
 import { createBackgroundsRoute, backgroundFolder } from './backgrounds.js';
 import { createWidgetConfigRoute } from './widget-config.js';
 import { createLogger } from './logs.js';
+import { createFontsRoute, systemFontDirs } from './fonts.js';
 
 // every log is a rotating file in data/logs (logs.js); the companion's own lines are echoed to stdout
 const log = createLogger('companion', { echo: process.stdout });
@@ -84,10 +85,13 @@ const widgetConfig = createWidgetConfigRoute({
   defaults: DEFAULTS,
   log,
 });
+// installed font families for the clock's font picker (issue #26): GET /fonts/list, token-checked
+const fonts = createFontsRoute({ tokenOk, dirs: () => systemFontDirs(process.env), origins: ALLOWED_ORIGINS, log });
 const server = http.createServer((req, res) => {
   if (!LOCAL_HOSTS.has(req.headers.host)) { res.writeHead(403).end(); return; }
   if (backgrounds(req, res)) return;
   if (widgetConfig(req, res)) return;
+  if (fonts(req, res)) return;
   let rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (rel === '/') rel = '/index.html';
   const file = path.resolve(WALLPAPER_DIR, '.' + rel);
