@@ -17,6 +17,8 @@ HUD.windows = (function () {
     notifications: { x: 0.770, y: 0.020, w: 0.220, h: 0.390 },
     todo:          { x: 0.770, y: 0.425, w: 0.220, h: 0.290 },
     media:         { x: 0.385, y: 0.800, w: 0.230, h: 0.120 }, // overlay, under the chin
+    // pulse: bottom-left, between the calendar and the media overlay, under the terminal
+    pulse:         { x: 0.170, y: 0.715, w: 0.200, h: 0.260 },
     // settings cog: bottom-right corner, clear of the right column. its size is fixed in css
     // (.icon-widget), w/h here only keep the clamp in place() honest
     settings:      { x: 0.975, y: 0.950, w: 0.018, h: 0.032 },

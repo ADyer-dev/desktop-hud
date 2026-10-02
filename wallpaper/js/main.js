@@ -2,7 +2,7 @@
   const { $, onProps } = HUD;
   const root = document.documentElement;
 
-  const WIDGETS = { show_clock: 'w-clock', show_calendar: 'w-calendar', show_media: 'w-media', show_todo: 'w-todo', show_notifications: 'w-notifications', show_terminal: 'w-terminal' };
+  const WIDGETS = { show_clock: 'w-clock', show_calendar: 'w-calendar', show_media: 'w-media', show_todo: 'w-todo', show_notifications: 'w-notifications', show_terminal: 'w-terminal', show_pulse: 'w-pulse' };
 
   // an absolute windows path becomes a file url; anything else is left relative to the wallpaper
   // folder, which resolves the same whether the page is file:// (we) or served by the companion
@@ -48,6 +48,7 @@
   HUD.media.start();
   HUD.todo.start();
   HUD.notifications.start();
+  HUD.pulse.start();
   HUD.terminal.start();
   HUD.connect();
 })();

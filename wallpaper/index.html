@@ -150,6 +150,25 @@
       </div>
     </section>
 
+    <!-- pulse: claude spend, limits and health from airhub (pulse.js fills it); a click on the
+         body opens the airhub pulse page through the companion -->
+    <section class="win" data-win="pulse" id="w-pulse" data-minw="240" data-minh="200">
+      <header class="win-bar">
+        <span class="win-title">Pulse</span>
+        <span class="spacer"></span>
+        <span class="pulse-status" id="pulse-status"></span>
+      </header>
+      <div class="win-body pulse-body" id="pulse-body" title="Open the pulse page">
+        <div class="pulse-spend" id="pulse-spend">
+          <span class="pulse-today" id="pulse-today"></span>
+          <span class="pulse-rate" id="pulse-rate"></span>
+        </div>
+        <div class="pulse-limit" id="pulse-five"></div>
+        <div class="pulse-limit" id="pulse-seven"></div>
+        <div class="pulse-health" id="pulse-health"></div>
+      </div>
+    </section>
+
     <!-- settings cog: a small muted icon widget, movable like the others, that toggles the settings
          panel (settings.js). drawn inline so it needs no asset; .icon-widget is the shared style -->
     <section class="win frameless icon-widget" data-win="settings" id="w-settings" data-minw="0" data-minh="0" title="Settings">
@@ -185,6 +204,7 @@
   <script src="js/issues.js"></script>
   <script src="js/todo.js"></script>
   <script src="js/notifications.js"></script>
+  <script src="js/pulse.js"></script>
   <script src="js/terminal.js"></script>
   <script src="js/main.js"></script>
 </body>

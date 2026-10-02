@@ -18,6 +18,7 @@ import { Llm, LlmError, draftRepo } from './llm.js';
 import { LocalRepos } from './repos.js';
 import { Enricher } from './enrich.js';
 import { Voice, VoiceError } from './voice.js';
+import { Pulse } from './pulse.js';
 
 const LOG_FILE = path.join(DATA_DIR, 'companion.log');
 function log(msg) {
@@ -47,6 +48,7 @@ const repos = new LocalRepos(cfg.github.repoRoots, log);
 const enrichLlm = sharedEnrich ? llm : new Llm({ ...cfg.llm, ...cfg.llm.enrich }, log);
 const enricher = new Enricher(cfg.llm.enrich, enrichLlm, repos, log);
 const voice = new Voice(cfg.voice, log);
+const pulse = new Pulse(cfg.airhub, log); // airhub's spend, limits and health stream (pulse panel)
 let enriching = false; // one exploration at a time: the server has one slot and the prompt cache is per conversation
 const clients = new Set();
 
@@ -125,6 +127,7 @@ function snapshot() {
     events: calendar.events,
     calendarConfigured: cfg.calendar.icsUrls.length > 0,
     desktopForeground: helper.desktopForeground,
+    pulse: pulse.view(), // { online, skew, snapshot } for the pulse panel
   };
 }
 
@@ -278,6 +281,8 @@ wss.on('connection', (ws) => {
         catch (e) { log(`github: ${e.message}`); send(ws, { t: 'gh.states', reqId: m.reqId, error: e.message, status: e.status || 0 }); }
         break;
       case 'gh.open': github.open(m.url); break;
+      // pulse panel click: opens the fixed airhub pulse page; the widget never sends a url
+      case 'pulse.open': send(ws, { t: 'pulse.opened', reqId: m.reqId, ok: pulse.openPage() }); break;
       // local model drafts an issue from a one-line note. the repo's labels come from github.js
       // (allowlist + real label list), never from the client; with no repo the note is routed
       // among the repos that have a hint in config. a repo the widget only kept from the last
@@ -389,6 +394,8 @@ fs.watchFile(path.join(ROOT, 'config.json'), { interval: 2000 }, () => {
 notifs.on('changed', (items) => broadcast({ t: 'notifs', items }));
 llm.on('status', (s) => broadcast({ t: 'llm.status', ...s }));
 calendar.on('changed', (events) => broadcast({ t: 'events', events }));
+// label last: the view's fields can never override the message type
+pulse.on('changed', /** @param {import('./pulse.js').PulseView} v - the new view @returns {void} */ (v) => broadcast({ ...v, t: 'pulse' }));
 
 /**
  * Starts HudHost.exe when desktopHost.enabled is set and the block is valid; logs why not otherwise.
@@ -412,6 +419,7 @@ server.listen(cfg.port, '127.0.0.1', () => {
   startDesktopHost(); // after listen: the host's page loads from this server
   notifs.start();
   calendar.start();
+  pulse.start();
   llm.start();
   if (enrichLlm !== llm) enrichLlm.start();
   if (!enricher.configured) log(`llm: enrich off (${!cfg.llm.enrich.enabled ? 'disabled' : 'prompt or model missing'})`);
@@ -421,6 +429,7 @@ function shutdown() {
   store.flush();
   helper.stop();
   host.stop();
+  pulse.stop();
   llm.stop();
   voice.stop();
   if (enrichLlm !== llm) enrichLlm.stop();

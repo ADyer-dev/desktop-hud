@@ -38,7 +38,8 @@
       "show_media": { "order": 18, "text": "Widget: now playing", "type": "bool", "value": true },
       "show_todo": { "order": 19, "text": "Widget: todos & notes", "type": "bool", "value": true },
       "show_notifications": { "order": 20, "text": "Widget: notifications", "type": "bool", "value": true },
-      "show_terminal": { "order": 21, "text": "Widget: terminal", "type": "bool", "value": true }
+      "show_terminal": { "order": 21, "text": "Widget: terminal", "type": "bool", "value": true },
+      "show_pulse": { "order": 22, "text": "Widget: pulse", "type": "bool", "value": true }
     }
   }
 }

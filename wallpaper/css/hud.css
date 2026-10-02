@@ -428,6 +428,28 @@ textarea.gh-note { border-color: rgb(var(--accent-rgb) / .35); }
 .notif-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .notif-body { color: var(--text-dim); font-size: .92em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
 
+/* ---------------------------------------------------------------- pulse */
+/* spend big, then the two limit bars, then health; the whole body opens the airhub pulse page */
+.pulse-status { font-family: var(--font-label); font-size: .66em; letter-spacing: .16em; text-transform: uppercase; color: var(--text-faint); }
+.pulse-body { display: flex; flex-direction: column; gap: .7em; cursor: pointer; transition: opacity .2s; }
+.pulse-body.offline { opacity: .45; }
+.pulse-body.nope { animation: nope .4s; }
+.pulse-spend { display: flex; align-items: baseline; gap: .6em; }
+.pulse-today { font-family: var(--font-figure); font-weight: 700; font-size: 2.3em; line-height: 1; color: var(--text); letter-spacing: -.01em; }
+.pulse-rate { font-family: var(--font-figure); font-size: .95em; color: var(--text-dim); }
+.pulse-limit-top { display: flex; align-items: baseline; gap: .5em; font-size: .82em; margin-bottom: .3em; }
+.pulse-label { font-family: var(--font-label); font-size: .82em; letter-spacing: .16em; text-transform: uppercase; color: var(--text-faint); }
+.pulse-pct { font-family: var(--font-figure); color: var(--text); }
+.pulse-reset { font-family: var(--font-figure); color: var(--text-faint); white-space: nowrap; }
+.pulse-track { height: 4px; border-radius: 2px; background: rgb(255 255 255 / .1); overflow: hidden; }
+.pulse-fill { height: 100%; border-radius: 2px; background: rgb(var(--accent-rgb) / .7); transition: width .6s var(--ease); }
+.pulse-limit.warm .pulse-fill { background: var(--accent); }
+.pulse-limit.hot .pulse-fill { background: var(--danger); }
+.pulse-health { display: flex; align-items: baseline; gap: .5em; min-width: 0; padding-top: .55em; border-top: 1px solid var(--line); }
+.pulse-score { font-family: var(--font-figure); font-weight: 700; font-size: 1.25em; color: var(--text); }
+.pulse-detractor { flex: 1; min-width: 0; font-size: .85em; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pulse-spend.stale, .pulse-limit.stale, .pulse-health.stale { opacity: .6; }
+
 /* ---------------------------------------------------------------- media */
 #w-media { overflow: hidden; }
 .media-bg {
