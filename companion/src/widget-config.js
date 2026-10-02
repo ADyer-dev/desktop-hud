@@ -312,7 +312,7 @@ export function createWidgetConfigRoute({ tokenOk, file, origins, defaults, sect
       if (e instanceof WidgetConfigError && e.status === 413) { sendJson(res, 413, { error: e.message }, { ...cors, connection: 'close' }); res.on('finish', /** @returns {void} */ () => req.destroy()); return; }
       if (e instanceof WidgetConfigError) { sendJson(res, e.status, { error: e.message }, cors); return; }
       log(`widget-config: ${name}: ${e instanceof Error ? e.name : 'error'}`);
-      sendJson(res, 500, { error: 'could not handle the widget config request (see data/companion.log)' }, cors);
+      sendJson(res, 500, { error: 'could not handle the widget config request (see data/logs/companion.log)' }, cors);
     };
 
     /**

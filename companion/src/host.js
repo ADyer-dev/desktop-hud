@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT } from './config.js';
 import { RestartPolicy } from './restart-policy.js';
+import { readLines } from './logs.js';
 
 // Supervises HudHost.exe, the desktop layer host (issue #1): spawns it, sends the config as one
 // JSON line on stdin, logs its JSON status lines (stdout) and its stderr, and respawns it with the
@@ -41,34 +42,14 @@ export function describeStatus(line) {
   return { text: `host: ${line}`, fatal: null };
 }
 
-/**
- * Calls onLine for every complete, non-empty line of a child's output stream.
- *
- * @param {import('node:stream').Readable} stream - a child's stdout or stderr
- * @param {(line: string) => void} onLine - receives each trimmed line
- * @returns {void}
- */
-function readLines(stream, onLine) {
-  let buf = '';
-  stream.setEncoding('utf8');
-  stream.on('data', (chunk) => {
-    buf += chunk;
-    let nl;
-    while ((nl = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, nl).trim();
-      buf = buf.slice(nl + 1);
-      if (line) onLine(line);
-    }
-  });
-}
-
 /** Supervisor for HudHost.exe; one instance per companion. */
 export class Host {
   /**
    * Creates an idle supervisor; start() spawns the host.
    *
-   * @param {(msg: string) => void} log - companion logger
-   * @param {object} [deps] - test seams; production code passes nothing
+   * @param {(msg: string) => void} log - companion logger: lifecycle lines and fatal status lines
+   * @param {object} [deps] - output sink and test seams
+   * @param {(msg: string) => void} [deps.out] - receives the host's own stdout and stderr lines (logs/hudhost.log); log when omitted
    * @param {string} [deps.exe] - path of HudHost.exe
    * @param {typeof spawn} [deps.spawn] - child_process.spawn
    * @param {(p: string) => boolean} [deps.exists] - fs.existsSync
@@ -82,6 +63,7 @@ export class Host {
    */
   constructor(log, deps = {}) {
     this.log = log;
+    this.out = deps.out || null;
     this.exe = deps.exe || EXE;
     this.spawnFn = deps.spawn || spawn;
     this.exists = deps.exists || fs.existsSync;
@@ -143,12 +125,16 @@ export class Host {
       this.log(`host exited (${reason}${lastFatal ? `; last: ${lastFatal}` : ''}); restarting in ${delay / 1000} s`);
       this.respawnTimer = this.schedule(() => this.#spawn(), delay);
     };
+    const out = this.out || this.log;
     readLines(proc.stdout, (line) => {
       const s = describeStatus(line);
-      if (s.fatal) lastFatal = s.fatal;
-      this.log(s.text);
+      out(s.text);
+      if (s.fatal) {
+        lastFatal = s.fatal;
+        if (this.out) this.log(s.text);
+      }
     });
-    readLines(proc.stderr, (line) => this.log(`host stderr: ${line}`));
+    readLines(proc.stderr, (line) => out(`host stderr: ${line}`));
     proc.on('exit', (code, signal) => onGone(`code ${code}${signal ? `, signal ${signal}` : ''}`));
     proc.on('error', (e) => onGone(`spawn error: ${e.message}`));
     proc.stdin.on('error', () => {});

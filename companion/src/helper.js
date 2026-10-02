@@ -4,14 +4,29 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { ROOT } from './config.js';
 import { mediaLine, seekLine, followLine } from './media-commands.js';
+import { readLines } from './logs.js';
 
 const EXE = path.join(ROOT, 'helper', 'HudHelper.exe');
 
 // Supervises HudHelper.exe (keyboard capture, clipboard, media keys).
 export class Helper extends EventEmitter {
-  constructor(log) {
+  /**
+   * Creates an idle supervisor; start() spawns HudHelper.exe.
+   *
+   * @param {(msg: string) => void} log - companion logger
+   * @param {((msg: string) => void) | null} [out] - receives the helper's stderr lines (logs/hudhelper.log); log when omitted
+   * @param {{exe?: string, exists?: (p: string) => boolean, spawn?: typeof spawn}} [deps] - test seams; production code passes nothing
+   * @returns {Helper} the supervisor
+   * @example
+   * const helper = new Helper(log, createLogger('hudhelper'));
+   */
+  constructor(log, out = null, deps = {}) {
     super();
     this.log = log;
+    this.out = out || log;
+    this.exe = deps.exe || EXE;
+    this.exists = deps.exists || fs.existsSync;
+    this.spawnFn = deps.spawn || spawn;
     this.proc = null;
     this.capture = false;
     this.desktopForeground = false;
@@ -23,24 +38,20 @@ export class Helper extends EventEmitter {
     this.audio = false; // loopback audio feed (config audio.loopback), re-sent when the helper restarts
   }
 
+  /**
+   * Spawns HudHelper.exe, wires its stdout protocol and its stderr log, and respawns it 2 s after an exit.
+   *
+   * @returns {void}
+   */
   start() {
-    if (!fs.existsSync(EXE)) {
-      this.log(`helper missing (${EXE}) — keyboard capture disabled. Run install.ps1.`);
+    if (!this.exists(this.exe)) {
+      this.log(`helper missing (${this.exe}) — keyboard capture disabled. Run install.ps1.`);
       return;
     }
-    const proc = spawn(EXE, [], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    const proc = this.spawnFn(this.exe, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     this.proc = proc;
-    let buf = '';
-    proc.stdout.setEncoding('utf8');
-    proc.stdout.on('data', (chunk) => {
-      buf += chunk;
-      let nl;
-      while ((nl = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, nl).trim();
-        buf = buf.slice(nl + 1);
-        if (line) this.#handle(line);
-      }
-    });
+    readLines(proc.stdout, (line) => this.#handle(line));
+    readLines(proc.stderr, (line) => this.out(`helper stderr: ${line}`));
     proc.on('exit', (code) => {
       this.proc = null;
       if (this.stopped) return;

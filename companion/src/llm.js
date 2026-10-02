@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT } from './config.js';
 import { serverArgs, lowerPriority, waitForGpu } from './yield.js';
+import { tailLines } from './logs.js';
 
 // local drafting model behind the issues tab's capture box: one short note in, an issue draft
 // out. supervises a llama-server child on loopback (portable llama.cpp build, see install.ps1)
@@ -96,10 +97,21 @@ export function draftRepo(note, repo, picked, repos) {
 const labelLines = (labels) => labels.map((l) => `- ${l.name}${l.description ? ` — ${String(l.description).slice(0, 200)}` : ''}`).join('\n') || '(none)';
 
 export class Llm extends EventEmitter {
-  constructor(cfg, log) {
+  /**
+   * Creates an idle drafting model supervisor; start() spawns llama-server.
+   *
+   * @param {object} cfg - the llm block of config.json (server, model, port, yield, ...)
+   * @param {(msg: string) => void} log - companion logger
+   * @param {((line: string) => void) | null} [out] - receives llama-server's own log lines (logs/llama-server.log)
+   * @returns {Llm} the supervisor
+   * @example
+   * const llm = new Llm(cfg.llm, log, createLogger('llama-server'));
+   */
+  constructor(cfg, log, out = null) {
     super();
     this.cfg = cfg;
     this.log = log;
+    this.out = out;
     this.server = path.resolve(ROOT, String(cfg.server || ''));
     this.model = path.resolve(ROOT, String(cfg.model || ''));
     this.prompt = fs.existsSync(PROMPT_FILE) ? fs.readFileSync(PROMPT_FILE, 'utf8').trim() : '';
@@ -152,19 +164,19 @@ export class Llm extends EventEmitter {
     if (this.cfg.yield?.lowPriority) lowerPriority(proc.pid, this.log, false);
     this.#set('starting');
     this.log(`llm: starting llama-server (${path.basename(this.model)}, port ${this.cfg.port})`);
-    // stderr is the server log; keep the last few lines for the crash message, never the token
-    let tail = [];
-    proc.stderr.setEncoding('utf8');
-    proc.stderr.on('data', (chunk) => { tail = [...tail, ...chunk.split('\n')].filter(Boolean).slice(-5); });
+    // stderr is the server log: every line goes to logs/llama-server.log, the last few also into
+    // the crash message
+    const tailOf = tailLines(proc.stderr, this.out);
     proc.on('error', (e) => this.log(`llm: ${e.message}`));
     proc.on('exit', (code) => {
       this.proc = null;
       if (this.stopped) return;
       const now = Date.now();
       this.crashes = [...this.crashes.filter((t) => now - t < CRASH_WINDOW_MS), now];
+      const tail = tailOf();
       const why = tail.filter((l) => /error|E srv/i.test(l)).pop() || tail[tail.length - 1] || '';
       this.log(`llm: llama-server exited (${code}) ${why}`);
-      if (this.crashes.length >= MAX_CRASHES) { this.#set('error', `llama-server keeps exiting (code ${code}); see data/companion.log`); return; }
+      if (this.crashes.length >= MAX_CRASHES) { this.#set('error', `llama-server keeps exiting (code ${code}); see data/logs/llama-server.log`); return; }
       this.#set('starting');
       setTimeout(() => this.start(), RESTART_DELAY_MS);
     });

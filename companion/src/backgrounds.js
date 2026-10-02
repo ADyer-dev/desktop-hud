@@ -169,7 +169,7 @@ export function createBackgroundsRoute({ tokenOk, folder, origins, log = () => {
     const fail = (e) => {
       if (e instanceof BackgroundError) { sendJson(res, e.status, { error: e.message }, cors); return; }
       log(`backgrounds: ${e instanceof Error ? e.message : String(e)}`);
-      if (!res.headersSent) sendJson(res, 500, { error: 'could not read the background folder (see data/companion.log)' }, cors);
+      if (!res.headersSent) sendJson(res, 500, { error: 'could not read the background folder (see data/logs/companion.log)' }, cors);
       else res.destroy();
     };
 
