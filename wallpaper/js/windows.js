@@ -10,20 +10,18 @@ HUD.windows = (function () {
   const MARGIN = 12;
   const GAP = 8; // the space a grown widget keeps from the widget it stops at
 
-  // Defaults for a 16:9 screen, arranged around the portrait (face ≈ 45–70% x): the terminal
-  // over the calendar on the left with waiting-on-you beside the calendar, notifications, todo
-  // and pulse down the right, the clock and now playing in the middle. They never overlap down to 1280x720 css px (1920x1080 at 150 %
+  // landscape defaults (wider than tall): the terminal over the calendar on the left with the
+  // wallpaper controller beside the calendar, notifications and todo down the right, the clock and
+  // now playing in the middle. they never overlap down to 1280x720 css px (1920x1080 at 150 %
   // windows scaling), min sizes included: companion/tools/layout-page.test.mjs checks it.
   const DEFAULTS = {
     clock:         { x: 0.350, y: 0.030, w: 0.300, h: 0.150 },
     terminal:      { x: 0.010, y: 0.020, w: 0.330, h: 0.530 },
     calendar:      { x: 0.010, y: 0.585, w: 0.200, h: 0.395 },
-    notifications: { x: 0.770, y: 0.020, w: 0.220, h: 0.280 },
-    todo:          { x: 0.770, y: 0.315, w: 0.220, h: 0.315 },
-    media:         { x: 0.385, y: 0.780, w: 0.230, h: 0.160 }, // overlay, under the chin
-    pulse:         { x: 0.770, y: 0.645, w: 0.220, h: 0.220 },
-    decide:        { x: 0.218, y: 0.585, w: 0.157, h: 0.230 }, // right of the calendar, left of now playing
-    wallpaper:     { x: 0.218, y: 0.830, w: 0.157, h: 0.150 }, // under waiting on you
+    notifications: { x: 0.770, y: 0.020, w: 0.220, h: 0.390 },
+    todo:          { x: 0.770, y: 0.425, w: 0.220, h: 0.290 },
+    media:         { x: 0.385, y: 0.800, w: 0.230, h: 0.120 }, // overlay, bottom middle
+    wallpaper:     { x: 0.218, y: 0.830, w: 0.157, h: 0.150 }, // right of the calendar, left of now playing
     // settings cog: bottom-right corner, under the right column. its size is fixed in css
     // (.icon-widget, 34px at 100 %), the same as its data-minw/minh
     settings:      { x: 0.975, y: 0.950, w: 0.018, h: 0.032 },
@@ -32,13 +30,45 @@ HUD.windows = (function () {
     overlay: DEFAULTS.media,
     panel: { x: 0.385, y: 0.760, w: 0.230, h: 0.200 },
   };
+  // portrait defaults (taller than wide): the clock on top, the terminal full width under it,
+  // the calendar left of notifications and todo, now playing left of the wallpaper controller at
+  // the bottom. checked at 1080x1920, 1440x2560 and 720x1280 css px like the landscape set
+  const PORTRAIT_DEFAULTS = {
+    clock:         { x: 0.250, y: 0.015, w: 0.500, h: 0.080 },
+    terminal:      { x: 0.010, y: 0.110, w: 0.980, h: 0.380 },
+    calendar:      { x: 0.010, y: 0.505, w: 0.480, h: 0.250 },
+    notifications: { x: 0.510, y: 0.505, w: 0.480, h: 0.120 },
+    todo:          { x: 0.510, y: 0.640, w: 0.480, h: 0.140 },
+    wallpaper:     { x: 0.510, y: 0.800, w: 0.480, h: 0.080 },
+    settings:      { x: 0.955, y: 0.965, w: 0.030, h: 0.020 },
+  };
+  const PORTRAIT_MEDIA_DEFAULTS = {
+    overlay: { x: 0.010, y: 0.800, w: 0.480, h: 0.100 },
+    panel: { x: 0.010, y: 0.800, w: 0.480, h: 0.140 },
+  };
   // Bump when a widget's design changes enough that its saved rect no longer fits. Each
-  // version names the widgets whose saved rects it drops.
-  const LAYOUT_VERSION = 4;
+  // version names the widgets whose saved rects it drops; a widget with no saved rect gets its
+  // default, so a new widget needs no bump.
+  const LAYOUT_VERSION = 3;
   const RESET_ON_UPGRADE = {
     3: ['media'], // media back to overlay by default
-    4: ['clock', 'terminal', 'calendar', 'notifications', 'todo', 'media', 'pulse', 'settings'], // the no-overlap defaults (#9)
   };
+
+  /**
+   * Picks the default rects for a screen: the portrait set when it is taller than wide, else the
+   * landscape set, with the media rect for the given media style.
+   *
+   * @param {{w: number, h: number}} screen - viewport size in css px
+   * @param {'overlay'|'panel'} style - the media widget's style
+   * @returns {Record<string, {x: number, y: number, w: number, h: number}>} default rects as screen fractions, per id
+   * @example
+   * defaultsFor({ w: 1080, h: 1920 }, 'overlay').terminal; // { x: 0.01, y: 0.11, w: 0.98, h: 0.38 }
+   */
+  function defaultsFor(screen, style) {
+    const portrait = screen.h > screen.w;
+    const media = (portrait ? PORTRAIT_MEDIA_DEFAULTS : MEDIA_DEFAULTS)[style === 'panel' ? 'panel' : 'overlay'];
+    return { ...(portrait ? PORTRAIT_DEFAULTS : DEFAULTS), media };
+  }
 
   let layout = {};
   let mediaStyle = 'overlay';
@@ -151,12 +181,14 @@ HUD.windows = (function () {
   }
 
   /**
-   * Brings a saved layout up to LAYOUT_VERSION: drops the rects each newer version resets.
+   * Brings a saved layout up to LAYOUT_VERSION: drops the rects each newer version resets and
+   * keeps every other saved rect.
    *
    * @param {Record<string, unknown>} saved - the layout from the companion store
    * @returns {{layout: Record<string, unknown>, dirty: boolean}} the layout to use, and whether it changed (save it back)
    * @example
-   * upgradeLayout({ _v: 3, calendar: { x: 0.01, y: 0.72, w: 0.15, h: 0.255 } }); // { layout: { _v: 4 }, dirty: true }
+   * upgradeLayout({ _v: 2, calendar: { x: 0.2, y: 0.2, w: 0.2, h: 0.3 }, media: { x: 0.7, y: 0.7, w: 0.2, h: 0.2 } });
+   * // { layout: { _v: 3, calendar: { x: 0.2, y: 0.2, w: 0.2, h: 0.3 } }, dirty: true }
    */
   function upgradeLayout(saved) {
     const next = { ...(saved || {}) };
@@ -179,13 +211,14 @@ HUD.windows = (function () {
   }
 
   /**
-   * Reads a window's saved rect as screen fractions: the saved layout, else the default.
+   * Reads a window's saved rect as screen fractions: the saved layout, else the default for the
+   * current screen's orientation (defaultsFor).
    *
    * @param {string} id - the window's data-win
    * @returns {{x: number, y: number, w: number, h: number, z?: number}} fractions
    */
   function fracFor(id) {
-    return layout[id] || DEFAULTS[id] || { x: 0.3, y: 0.3, w: 0.25, h: 0.3 };
+    return layout[id] || defaultsFor({ w: innerWidth, h: innerHeight }, mediaStyle)[id] || { x: 0.3, y: 0.3, w: 0.25, h: 0.3 };
   }
 
   /**
@@ -254,11 +287,18 @@ HUD.windows = (function () {
     HUD.terminal && requestAnimationFrame(HUD.terminal.fitAll);
   }
 
+  /**
+   * Saves a window's drawn rect as screen fractions (debounced store.set); a content-driven
+   * height keeps the saved or default height instead.
+   *
+   * @param {HTMLElement} el - the window
+   * @returns {void}
+   */
   function remember(el) {
     const id = el.dataset.win;
     const r = el.getBoundingClientRect();
     // a content-driven height is never saved: a move or a width change keeps the user's own height
-    const saved = layout[id] || DEFAULTS[id];
+    const saved = fracFor(id);
     layout[id] = {
       x: +(r.left / innerWidth).toFixed(4), y: +(r.top / innerHeight).toFixed(4),
       w: +(r.width / innerWidth).toFixed(4), h: autoH[id] && saved ? saved.h : +(r.height / innerHeight).toFixed(4),
@@ -379,7 +419,7 @@ HUD.windows = (function () {
    * @param {string} id - the window's data-win
    * @returns {boolean} true when minimized
    * @example
-   * HUD.windows.isMinimized('pulse'); // false
+   * HUD.windows.isMinimized('todo'); // false
    */
   function isMinimized(id) {
     return !!(layout._min && layout._min[id]);
@@ -401,7 +441,7 @@ HUD.windows = (function () {
    * @param {boolean} on - true minimizes, false restores
    * @returns {void}
    * @example
-   * HUD.windows.setMinimized('pulse', true);
+   * HUD.windows.setMinimized('todo', true);
    */
   function setMinimized(id, on) {
     if (isMinimized(id) === !!on) return;
@@ -420,7 +460,7 @@ HUD.windows = (function () {
    * @param {string} id - the window's data-win
    * @returns {void}
    * @example
-   * HUD.windows.resetOne('pulse');
+   * HUD.windows.resetOne('todo');
    */
   function resetOne(id) {
     const next = { ...layout };
@@ -484,5 +524,5 @@ HUD.windows = (function () {
     applyAll();
   }
 
-  return { start, reset, resetOne, isMinimized, setMinimized, applyAll, setMediaStyle, autoHeight, clampRect, fitRect, layoutRects, upgradeLayout, DEFAULTS, MEDIA_DEFAULTS, LAYOUT_VERSION, MARGIN, GAP };
+  return { start, reset, resetOne, isMinimized, setMinimized, applyAll, setMediaStyle, autoHeight, clampRect, fitRect, layoutRects, upgradeLayout, defaultsFor, DEFAULTS, MEDIA_DEFAULTS, LAYOUT_VERSION, MARGIN, GAP };
 })();

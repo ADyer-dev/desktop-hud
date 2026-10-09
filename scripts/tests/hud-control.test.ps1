@@ -51,7 +51,7 @@ try {
     (Proc 'HudHost.exe' 52 $null $null),
     (Proc 'node.exe' 40 'C:\hud\companion\runtime\node\node.exe' '"C:\hud\companion\runtime\node\node.exe" src\server.js'),
     (Proc 'node.exe' 41 'C:\hud\companion\runtime\node\node.exe' '"C:\hud\companion\runtime\node\node.exe" "C:\hud\companion\src\attach.js" --new bash'),
-    (Proc 'node.exe' 42 'C:\Program Files\nodejs\node.exe' 'node C:\dev\polyframe\airhub\server\server.mjs'),
+    (Proc 'node.exe' 42 'C:\Program Files\nodejs\node.exe' 'node C:\dev\other-app\server\server.mjs'),
     (Proc 'node.exe' 43 'C:\hud\companion2\runtime\node\node.exe' 'node.exe src\server.js'),
     (Proc 'chrome.exe' 44 'C:\chrome\chrome.exe' 'chrome.exe')
   )
@@ -123,14 +123,6 @@ try {
   Check 'result: failed names the log folder and opens it' ($bad.Title -eq 'Start HUD failed' -and ($bad.Body -contains "Logs: $logs") -and $bad.LogDir -eq $logs)
   Check 'result: failed ends with the failure log lines' ($bad.Body[-1] -eq 'SyntaxError: Unexpected token')
 
-  # ------------------------------------------------------------ Get-AirhubResultMessage
-  $air = Get-AirhubResultMessage -ExitCode 0 -Output @('stopping stale server', 'Airhub server is up on http://127.0.0.1:8790')
-  Check 'airhub: success shows the last output line' ($air.Title -eq 'Restart airhub: done' -and $air.Body[-1] -match 'is up')
-  $airBad = Get-AirhubResultMessage -ExitCode 1 -Output (1..30 | ForEach-Object { "out $_" })
-  Check 'airhub: failure shows the exit code and the last 20 output lines' ($airBad.Title -eq 'Restart airhub failed (exit 1)' -and $airBad.Body.Count -eq 20 -and $airBad.Body[0] -eq 'out 11')
-  $airNone = Get-AirhubResultMessage -ExitCode 1 -Output @()
-  Check 'airhub: failure without output says so' ($airNone.Body[0] -match 'no output')
-
   # ------------------------------------------------------------ Get-HudLauncherVbs
   $vbs = Get-HudLauncherVbs -Paths $p
   Check 'launcher: runs from the companion folder' ($vbs -match [regex]::Escape('sh.CurrentDirectory = "C:\hud\companion"'))
@@ -153,27 +145,22 @@ try {
 
   # ------------------------------------------------------------ Get-HudShortcutSpecs
   $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-  $specs = @(Get-HudShortcutSpecs -Root 'C:\hud' -AirhubScript (Join-Path $work 'missing.ps1'))
-  Check 'shortcuts: Restart HUD and Start HUD without airhub' (($specs | ForEach-Object { $_.Name }) -join ',' -eq 'Restart HUD,Start HUD')
+  $specs = @(Get-HudShortcutSpecs -Root 'C:\hud')
+  Check 'shortcuts: Restart HUD and Start HUD' (($specs | ForEach-Object { $_.Name }) -join ',' -eq 'Restart HUD,Start HUD')
   Check 'shortcuts: hidden powershell runs the script file' ($specs[0].Target -eq $ps -and $specs[0].Arguments -eq '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\hud\scripts\restart-hud.ps1"')
   Check 'shortcuts: Start HUD runs start-hud.ps1' ($specs[1].Arguments -match [regex]::Escape('"C:\hud\scripts\start-hud.ps1"'))
   Check 'shortcuts: they start in the root folder' ($specs[0].WorkingDirectory -eq 'C:\hud')
-  $airhub = Join-Path $work 'restart-server.ps1'
-  [IO.File]::WriteAllText($airhub, '')
-  $withAir = @(Get-HudShortcutSpecs -Root 'C:\hud' -AirhubScript $airhub)
-  Check 'shortcuts: Restart airhub when its script exists' ($withAir.Count -eq 3 -and $withAir[2].Name -eq 'Restart airhub')
-  Check 'shortcuts: Restart airhub runs restart-airhub.ps1 with that script' ($withAir[2].Arguments -match [regex]::Escape('"C:\hud\scripts\restart-airhub.ps1" -AirhubScript "' + $airhub + '"'))
 
   # ------------------------------------------------------------ Set-HudShortcuts (temp folders only)
   $menu = Join-Path $work 'menu'
   $desk = Join-Path $work 'desk'
   New-Item -ItemType Directory -Force $menu, $desk | Out-Null
-  Set-HudShortcuts -Specs $withAir -Folders @($menu, $desk)
-  Set-HudShortcuts -Specs $withAir -Folders @($menu, $desk)
+  Set-HudShortcuts -Specs $specs -Folders @($menu, $desk)
+  Set-HudShortcuts -Specs $specs -Folders @($menu, $desk)
   $made = @(Get-ChildItem $menu, $desk -Filter *.lnk | ForEach-Object { $_.Name } | Sort-Object)
-  Check 'set shortcuts: one of each per folder, also when run twice' (($made -join ',') -eq 'Restart airhub.lnk,Restart airhub.lnk,Restart HUD.lnk,Restart HUD.lnk,Start HUD.lnk,Start HUD.lnk')
+  Check 'set shortcuts: one of each per folder, also when run twice' (($made -join ',') -eq 'Restart HUD.lnk,Restart HUD.lnk,Start HUD.lnk,Start HUD.lnk')
   $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desk 'Restart HUD.lnk'))
-  Check 'set shortcuts: target and arguments as specified' ($lnk.TargetPath -eq $ps -and $lnk.Arguments -eq $withAir[0].Arguments)
+  Check 'set shortcuts: target and arguments as specified' ($lnk.TargetPath -eq $ps -and $lnk.Arguments -eq $specs[0].Arguments)
   # ------------------------------------------------------------ every script parses
   $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
   foreach ($f in @(Get-ChildItem (Join-Path $repo 'scripts') -Filter *.ps1 -Recurse) + @(Get-Item (Join-Path $repo 'install.ps1'))) {
@@ -195,7 +182,6 @@ try {
 
   [IO.File]::WriteAllText((Join-Path $desk 'Other.lnk'), '')
   Set-HudShortcuts -Specs $specs -Folders @($menu, $desk)
-  Check 'set shortcuts: Restart airhub is removed once its script is gone' (-not (Test-Path (Join-Path $menu 'Restart airhub.lnk')) -and -not (Test-Path (Join-Path $desk 'Restart airhub.lnk')))
   Check 'set shortcuts: unrelated shortcuts are kept' (Test-Path (Join-Path $desk 'Other.lnk'))
 } finally {
   Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue

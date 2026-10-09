@@ -36,11 +36,3 @@ test('the shipped constants match the spec', () => {
   assert.deepEqual(DELAYS_MS, [2000, 4000, 8000, 16000, 32000, 60000]);
   assert.equal(RESET_AFTER_MS, 600000);
 });
-
-test('reset starts the back-off over at 2 s (pulse.js calls it on a good snapshot)', () => {
-  const p = new RestartPolicy();
-  p.nextDelay(0, 1);
-  p.nextDelay(0, 1);
-  p.reset();
-  assert.equal(p.nextDelay(0, 1), 2000);
-});

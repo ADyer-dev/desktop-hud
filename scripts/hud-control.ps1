@@ -1,5 +1,5 @@
 <#
-  Shared functions for Restart HUD, Start HUD, Restart airhub (scripts/*.ps1) and install.ps1
+  Shared functions for Restart HUD, Start HUD (scripts/*.ps1) and install.ps1
   (issue #25). Dot-source it: . (Join-Path $PSScriptRoot 'hud-control.ps1')
   The decisions (paths, which processes are HUD leftovers, the start command, the toast text, the
   shortcuts) are plain functions with self-tests in scripts/tests/hud-control.test.ps1; the
@@ -267,36 +267,29 @@ function Get-HudStartCommand {
 function Get-HudShortcutSpecs {
   <#
   .SYNOPSIS
-  The Restart HUD, Start HUD and (when its script exists) Restart airhub shortcuts.
+  The Restart HUD and Start HUD shortcuts.
   .PARAMETER Root
   The desktop-hud folder.
-  .PARAMETER AirhubScript
-  Path of polyframe's airhub\server\restart-server.ps1; no Restart airhub shortcut when it is missing.
   .OUTPUTS
   PSCustomObject[] with Name, Target, Arguments, WorkingDirectory, Icon.
   .EXAMPLE
-  Get-HudShortcutSpecs -Root 'C:\dev\desktop-hud' -AirhubScript 'C:\dev\polyframe\airhub\server\restart-server.ps1'
+  Get-HudShortcutSpecs -Root 'C:\dev\desktop-hud'
   #>
-  param([Parameter(Mandatory)][string]$Root, [string]$AirhubScript)
+  param([Parameter(Mandatory)][string]$Root)
   $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
   $scripts = Join-Path $Root 'scripts'
   $base = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File'
   $icon = "$env:WINDIR\System32\shell32.dll,238"
-  $specs = @(
+  @(
     [pscustomobject]@{ Name = 'Restart HUD'; Target = $ps; Arguments = "$base `"$(Join-Path $scripts 'restart-hud.ps1')`""; WorkingDirectory = $Root; Icon = $icon },
     [pscustomobject]@{ Name = 'Start HUD'; Target = $ps; Arguments = "$base `"$(Join-Path $scripts 'start-hud.ps1')`""; WorkingDirectory = $Root; Icon = $icon }
   )
-  if ($AirhubScript -and (Test-Path $AirhubScript)) {
-    $specs += [pscustomobject]@{ Name = 'Restart airhub'; Target = $ps; Arguments = "$base `"$(Join-Path $scripts 'restart-airhub.ps1')`" -AirhubScript `"$AirhubScript`""; WorkingDirectory = $Root; Icon = $icon }
-  }
-  $specs
 }
 
 function Set-HudShortcuts {
   <#
   .SYNOPSIS
-  Writes each shortcut into each folder (overwriting, so re-runs are safe) and removes a Restart
-  airhub shortcut that is no longer in the list.
+  Writes each shortcut into each folder (overwriting, so re-runs are safe).
   .PARAMETER Specs
   Get-HudShortcutSpecs output.
   .PARAMETER Folders
@@ -307,7 +300,6 @@ function Set-HudShortcuts {
   [CmdletBinding(SupportsShouldProcess)]
   param([Parameter(Mandatory)][object[]]$Specs, [Parameter(Mandatory)][string[]]$Folders)
   $shell = New-Object -ComObject WScript.Shell
-  $names = @($Specs | ForEach-Object { $_.Name })
   foreach ($folder in $Folders) {
     foreach ($s in $Specs) {
       $file = Join-Path $folder "$($s.Name).lnk"
@@ -319,10 +311,6 @@ function Set-HudShortcuts {
       $lnk.WindowStyle = 7  # minimized: no console flash before -WindowStyle Hidden applies
       if ($s.Icon) { $lnk.IconLocation = $s.Icon }
       $lnk.Save()
-    }
-    $stale = Join-Path $folder 'Restart airhub.lnk'
-    if (-not ($names -contains 'Restart airhub') -and (Test-Path $stale) -and $PSCmdlet.ShouldProcess($stale, 'Remove shortcut')) {
-      Remove-Item $stale -Force
     }
   }
 }
@@ -500,28 +488,6 @@ function Get-HudResultMessage {
   }
   $body = @("Companion did not answer on port $($Result.Port).", "Logs: $($Paths.LogDir)") + @(Get-HudFailureLines -LogDir $Paths.LogDir)
   return @{ Title = "$Action failed"; Body = $body; LogDir = $Paths.LogDir }
-}
-
-function Get-AirhubResultMessage {
-  <#
-  .SYNOPSIS
-  The toast for a Restart airhub run: done with the last output line, or failed with the exit code and the last 20 lines.
-  .PARAMETER ExitCode
-  Exit code of airhub/server/restart-server.ps1.
-  .PARAMETER Output
-  Its output lines.
-  .OUTPUTS
-  Hashtable with Title and Body, for splatting into Show-HudToast.
-  .EXAMPLE
-  $msg = Get-AirhubResultMessage -ExitCode $LASTEXITCODE -Output $out; Show-HudToast @msg
-  #>
-  param([Parameter(Mandatory)][int]$ExitCode, [AllowEmptyCollection()][string[]]$Output = @())
-  $lines = @($Output | Where-Object { $_ -and $_.Trim() })
-  if ($ExitCode -eq 0) {
-    return @{ Title = 'Restart airhub: done'; Body = @($lines | Select-Object -Last 1) }
-  }
-  $body = @(if ($lines.Count) { $lines | Select-Object -Last 20 } else { 'restart-server.ps1 printed no output' })
-  return @{ Title = "Restart airhub failed (exit $ExitCode)"; Body = $body }
 }
 
 function Invoke-HudShortcut {

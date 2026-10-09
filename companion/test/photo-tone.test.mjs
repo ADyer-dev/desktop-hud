@@ -77,7 +77,7 @@ test('each widget measures its own region: white on the left, black on the right
     await hud.waitFor(() => document.querySelector('#w-terminal').classList.contains('bg-bright'));
     assert.equal(await bright(hud, 'w-calendar'), true, 'left column over white');
     assert.equal(await bright(hud, 'w-todo'), false, 'right column over black');
-    assert.equal(await bright(hud, 'w-pulse'), false);
+    assert.equal(await bright(hud, 'w-notifications'), false);
     await hud.evaluate(() => { document.querySelector('#w-todo').style.left = '40px'; });
     await hud.waitFor(() => document.querySelector('#w-todo').classList.contains('bg-bright'), { timeout: 3000 });
     assert.deepEqual(hud.errors, []);

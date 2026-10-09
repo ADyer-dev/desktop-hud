@@ -1,4 +1,4 @@
-// Restart HUD / Start HUD / Restart airhub and the one logs folder (issue #25). Runs the
+// Restart HUD / Start HUD and the one logs folder (issue #25). Runs the
 // PowerShell self-tests (they start and stop nothing) and reads install.ps1 instead of running it.
 //   node --test companion/tools/hud-scripts.test.mjs
 import { test } from 'node:test';
@@ -26,9 +26,8 @@ test('install.ps1 writes start-companion.vbs from Get-HudLauncherVbs (stderr int
   assert.ok(!install.includes('sh.Run """$Node"" src\\server.js", 0, False'), 'the old inline launcher is gone');
 });
 
-test('install.ps1 creates Restart HUD / Start HUD / Restart airhub in the Start menu and on the desktop', () => {
-  assert.match(install, /Get-HudShortcutSpecs -Root \$Root -AirhubScript \$AirhubRestart/);
-  assert.match(install, /\$AirhubRestart = Join-Path \(Split-Path \$Root -Parent\) 'polyframe\\airhub\\server\\restart-server\.ps1'/);
+test('install.ps1 creates Restart HUD / Start HUD in the Start menu and on the desktop', () => {
+  assert.match(install, /\$hudShortcuts = Get-HudShortcutSpecs -Root \$Root\r?\n/);
   assert.match(install, /Set-HudShortcuts -Specs \$hudShortcuts -Folders @\(\$programs, \[Environment\]::GetFolderPath\('Desktop'\)\)/);
 });
 
@@ -41,7 +40,7 @@ test('README has a "Logs and restarting" section naming the folder and the short
   const at = readme.indexOf('## Logs and restarting');
   assert.ok(at >= 0, 'section exists');
   const section = readme.slice(at, readme.indexOf('\n## ', at + 5) > 0 ? readme.indexOf('\n## ', at + 5) : undefined);
-  for (const s of ['companion/data/logs', 'Restart HUD', 'Start HUD', 'Restart airhub', 'companion-stderr.log', 'hudhost.log', 'llama-server.log']) {
+  for (const s of ['companion/data/logs', 'Restart HUD', 'Start HUD', 'companion-stderr.log', 'hudhost.log', 'llama-server.log']) {
     assert.ok(section.includes(s), s);
   }
   assert.ok(!readme.includes('companion/data/companion.log'), 'no stale log path');

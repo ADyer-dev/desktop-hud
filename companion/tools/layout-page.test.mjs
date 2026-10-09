@@ -1,6 +1,6 @@
 // unit tests for the widget layout (wallpaper/js/windows.js, issue #9): the default rects never
-// overlap at the screens the HUD runs on, a widget that grows past its saved height does not
-// cover the widget above or below it, and an old saved layout is reset once to the new defaults.
+// overlap at the landscape and portrait screens the HUD runs on, a widget that grows past its saved
+// height does not cover the widget above or below it, and a saved layout keeps its rects.
 // windows.js is a plain script, so it runs in a vm context against a stub HUD. This file lives
 // outside wallpaper/ so the Wallpaper Engine sync never copies it.
 //   node --test companion/tools/layout-page.test.mjs
@@ -27,20 +27,19 @@ for (const m of fs.readFileSync(path.join(WALLPAPER, 'index.html'), 'utf8').matc
 
 // css viewports: 1920x1080 and 2560x1440 at 100 %, 125 % and 150 % windows scaling
 const SCREENS = [[1920, 1080], [1536, 864], [1280, 720], [2560, 1440], [2048, 1152], [1707, 960]];
+// portrait css viewports: 1080x1920 and 1440x2560 at 100 %, and 1080x1920 at 150 %
+const PORTRAIT = [[1080, 1920], [1440, 2560], [720, 1280]];
 
 /**
- * Builds layout items for every widget from the defaults, in page order.
+ * Builds layout items for every widget from the defaults for a screen, in page order.
  *
  * @param {'overlay'|'panel'} mediaStyle - which media default to use
+ * @param {{w: number, h: number}} [screen] - the screen the defaults are for (landscape when left out)
  * @returns {Array<{id: string, frac: {x: number, y: number, w: number, h: number}, minW: number, minH: number}>} the items
  */
-function defaultItems(mediaStyle) {
-  return Object.keys(MINS).map((id) => ({
-    id,
-    frac: id === 'media' ? W.MEDIA_DEFAULTS[mediaStyle] : W.DEFAULTS[id],
-    minW: MINS[id].w,
-    minH: MINS[id].h,
-  }));
+function defaultItems(mediaStyle, screen = { w: 1920, h: 1080 }) {
+  const defs = W.defaultsFor(screen, mediaStyle);
+  return Object.keys(MINS).map((id) => ({ id, frac: defs[id], minW: MINS[id].w, minH: MINS[id].h }));
 }
 
 /**
@@ -62,15 +61,25 @@ const overlaps = (a, b) => a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y
  */
 const px = (f, sw, sh) => ({ x: f.x * sw, y: f.y * sh, w: f.w * sw, h: f.h * sh });
 
-test('every widget in the markup has a default rect', () => {
-  for (const id of Object.keys(MINS)) assert.ok(W.DEFAULTS[id], id);
-  assert.ok(W.MEDIA_DEFAULTS.overlay && W.MEDIA_DEFAULTS.panel);
+test('every widget in the markup has a default rect, landscape and portrait', () => {
+  for (const screen of [{ w: 1920, h: 1080 }, { w: 1080, h: 1920 }]) {
+    for (const style of ['overlay', 'panel']) {
+      const defs = W.defaultsFor(screen, style);
+      for (const id of Object.keys(MINS)) assert.ok(defs[id], `${screen.w}x${screen.h} ${style}: ${id}`);
+    }
+  }
 });
 
-test('default rects never overlap and stay on screen at 1920x1080, 2560x1440 and 125/150 % scaling', () => {
-  for (const [sw, sh] of SCREENS) {
+test('a portrait screen gets the portrait defaults, a landscape or square one the landscape defaults', () => {
+  assert.notDeepEqual(W.defaultsFor({ w: 1080, h: 1920 }, 'overlay').terminal, W.defaultsFor({ w: 1920, h: 1080 }, 'overlay').terminal);
+  assert.deepEqual(W.defaultsFor({ w: 1200, h: 1200 }, 'overlay').terminal, W.defaultsFor({ w: 1920, h: 1080 }, 'overlay').terminal);
+  assert.deepEqual(W.defaultsFor({ w: 1920, h: 1080 }, 'panel').media, W.MEDIA_DEFAULTS.panel);
+});
+
+test('default rects never overlap and stay on screen at landscape and portrait screens, 125/150 % scaling', () => {
+  for (const [sw, sh] of [...SCREENS, ...PORTRAIT]) {
     for (const style of ['overlay', 'panel']) {
-      const rects = W.layoutRects(defaultItems(style), { w: sw, h: sh });
+      const rects = W.layoutRects(defaultItems(style, { w: sw, h: sh }), { w: sw, h: sh });
       const ids = Object.keys(rects);
       for (const id of ids) {
         const r = rects[id];
@@ -119,10 +128,10 @@ test('a widget that grows does not run down into the widget below it', () => {
   const items = [
     { id: 'notifications', frac: { x: 0.77, y: 0.02, w: 0.22, h: 0.28 }, minW: 260, minH: 160 },
     { id: 'todo', frac: { x: 0.77, y: 0.315, w: 0.22, h: 0.3 }, minW: 260, minH: 180, autoH: 700 },
-    { id: 'pulse', frac: { x: 0.77, y: 0.63, w: 0.22, h: 0.285 }, minW: 240, minH: 200 },
+    { id: 'below', frac: { x: 0.77, y: 0.63, w: 0.22, h: 0.285 }, minW: 240, minH: 200 },
   ];
   const rects = W.layoutRects(items, SCREEN);
-  for (const [a, b] of [['notifications', 'todo'], ['todo', 'pulse']]) assert.ok(!overlaps(rects[a], rects[b]), `${a} / ${b}: ${JSON.stringify(rects)}`);
+  for (const [a, b] of [['notifications', 'todo'], ['todo', 'below']]) assert.ok(!overlaps(rects[a], rects[b]), `${a} / ${b}: ${JSON.stringify(rects)}`);
   assert.ok(rects.todo.h > 0.3 * SCREEN.h, 'todo still grew into the free room');
 });
 
@@ -161,14 +170,20 @@ test('min sizes scale with the ui scale', () => {
   assert.equal(Math.round(rects.calendar.h), 360);
 });
 
-test('a layout saved before v4 drops every widget rect once, so the new defaults apply', () => {
-  const old = { _v: 3, _mediaStyle: 'overlay', calendar: { x: 0.01, y: 0.72, w: 0.15, h: 0.255 }, terminal: TERMINAL, pulse: { x: 0.17, y: 0.715, w: 0.2, h: 0.26 } };
-  const { layout, dirty } = W.upgradeLayout(old);
+test('a layout saved by the upstream hud (v3) keeps every rect the user placed', () => {
+  const calendar = { x: 0.01, y: 0.72, w: 0.15, h: 0.255 }, todo = { x: 0.17, y: 0.715, w: 0.2, h: 0.26 };
+  const old = { _v: 3, _mediaStyle: 'overlay', calendar, terminal: TERMINAL, todo, media: { x: 0.4, y: 0.8, w: 0.2, h: 0.12 } };
+  const { layout } = W.upgradeLayout(old);
+  for (const [id, r] of Object.entries({ calendar, terminal: TERMINAL, todo, media: old.media })) assert.deepEqual(layout[id], r, id);
+  assert.equal(layout._mediaStyle, 'overlay', 'the media style marker survives');
+});
+
+test('an older layout drops only the media rect; the other widgets keep their spots', () => {
+  const { layout, dirty } = W.upgradeLayout({ _v: 2, calendar: { x: 0.2, y: 0.2, w: 0.2, h: 0.3 }, media: { x: 0.7, y: 0.7, w: 0.2, h: 0.2 } });
   assert.equal(dirty, true);
   assert.equal(layout._v, W.LAYOUT_VERSION);
-  assert.ok(W.LAYOUT_VERSION >= 4);
-  for (const id of ['calendar', 'terminal', 'pulse']) assert.equal(layout[id], undefined, id);
-  assert.equal(layout._mediaStyle, 'overlay', 'the media style marker survives');
+  assert.equal(layout.media, undefined);
+  assert.deepEqual(layout.calendar, { x: 0.2, y: 0.2, w: 0.2, h: 0.3 });
 });
 
 test('a current layout is kept as it is', () => {

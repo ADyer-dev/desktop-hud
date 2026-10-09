@@ -41,7 +41,3 @@ test('validateDesktopHost rejects a desktopHost that is not an object', () => {
   assert.match(validateDesktopHost(null)[0], /desktopHost must be an object/);
   assert.match(validateDesktopHost([])[0], /desktopHost must be an object/);
 });
-
-test('the pulse panel reads airhub on loopback by default', () => {
-  assert.deepEqual(DEFAULTS.airhub, { url: 'http://127.0.0.1:8790' });
-});

@@ -1,6 +1,6 @@
-// widget layout in a real browser (issue #9): at 1920x1080, 2560x1440 and 1920x1080 at 150 %
-// windows scaling (1280x720 css px) no two windows overlap, the calendar's month grid is never
-// cut off, and a layout saved before v4 is reset once to the new defaults
+// widget layout in a real browser (issue #9): at 1920x1080, 2560x1440, 1920x1080 at 150 %
+// windows scaling (1280x720 css px) and a portrait 1080x1920 no two windows overlap, the
+// calendar's month grid is never cut off, and a saved layout keeps the user's spots
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { open } from './harness.mjs';
@@ -32,7 +32,7 @@ function overlapping(rects) {
   return out;
 }
 
-for (const [width, height] of [[1920, 1080], [1280, 720], [2560, 1440]]) {
+for (const [width, height] of [[1920, 1080], [1280, 720], [2560, 1440], [1080, 1920]]) {
   test(`${width}x${height}: no two default windows overlap and the calendar grid is whole`, async () => {
     const hud = await open({ viewport: { width, height }, state: { nowPlaying: { active: true, title: 'Song', artist: 'Artist', app: 'Spotify' } } });
     try {
@@ -50,14 +50,17 @@ for (const [width, height] of [[1920, 1080], [1280, 720], [2560, 1440]]) {
   });
 }
 
-test('a layout saved before v4 is reset once to the new defaults and saved back', async () => {
-  const old = { _v: 3, _mediaStyle: 'overlay', calendar: { x: 0.01, y: 0.72, w: 0.15, h: 0.255 }, terminal: { x: 0.01, y: 0.02, w: 0.33, h: 0.68 } };
-  const hud = await open({ viewport: { width: 1280, height: 720 }, state: { layout: old } });
+test('a layout saved by the upstream hud keeps the user spots and is not reset', async () => {
+  const old = { _v: 3, _mediaStyle: 'overlay', calendar: { x: 0.6, y: 0.5, w: 0.15, h: 0.3 }, terminal: { x: 0.3, y: 0.3, w: 0.3, h: 0.4 } };
+  const hud = await open({ viewport: { width: 1920, height: 1080 }, state: { layout: old } });
   try {
-    const saved = hud.sent.filter((m) => m.t === 'store.set' && m.key === 'layout').pop();
-    assert.ok(saved, 'the upgraded layout was saved');
-    assert.equal(saved.value._v, 4);
-    assert.equal(saved.value.calendar, undefined);
-    assert.deepEqual(overlapping(await windowRects(hud)), []);
+    const rects = Object.fromEntries((await windowRects(hud)).map((r) => [r.id, r]));
+    for (const id of ['calendar', 'terminal']) {
+      assert.equal(Math.round(rects[id].x), Math.round(old[id].x * 1920), `${id} x`);
+      assert.equal(Math.round(rects[id].y), Math.round(old[id].y * 1080), `${id} y`);
+    }
+    const resets = hud.sent.filter((m) => m.t === 'store.set' && m.key === 'layout' && !m.value.calendar);
+    assert.deepEqual(resets, [], 'no layout without the saved calendar was written back');
+    assert.deepEqual(hud.errors, []);
   } finally { await hud.close(); }
 });

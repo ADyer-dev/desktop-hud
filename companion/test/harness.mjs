@@ -62,8 +62,7 @@ function baseState() {
   return {
     t: 'state', terms: [], todos: [], notes: [], github: {}, githubConfigured: true, llm: 'off', llmReason: '',
     notifClearedAt: 0, layout: {}, ui: {}, settings: {}, nowPlaying: null, art: null, notifs: [], events: [],
-    calendarConfigured: false, desktopForeground: true, pulse: { online: false, skew: 0, snapshot: null },
-    decide: { online: false, count: 0, items: [] },
+    calendarConfigured: false, desktopForeground: true,
   };
 }
 

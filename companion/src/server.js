@@ -18,8 +18,6 @@ import { Llm, LlmError, draftRepo } from './llm.js';
 import { LocalRepos } from './repos.js';
 import { Enricher } from './enrich.js';
 import { Voice, VoiceError } from './voice.js';
-import { Pulse } from './pulse.js';
-import { DecideFeed, pollMinutesFrom } from './decide.js';
 import { createBackgroundsRoute, backgroundFolder } from './backgrounds.js';
 import { createWidgetConfigRoute } from './widget-config.js';
 import { createLogger } from './logs.js';
@@ -49,8 +47,6 @@ const repos = new LocalRepos(cfg.github.repoRoots, log);
 const enrichLlm = sharedEnrich ? llm : new Llm({ ...cfg.llm, ...cfg.llm.enrich }, log, createLogger('llama-enrich'));
 const enricher = new Enricher(cfg.llm.enrich, enrichLlm, repos, log);
 const voice = new Voice(cfg.voice, log, createLogger('whisper-server'));
-const pulse = new Pulse(cfg.airhub, log); // airhub's spend, limits and health stream (pulse panel)
-const decide = new DecideFeed(cfg.airhub, log); // airhub's open decisions, polled every 5 min (waiting-on-you panel)
 let enriching = false; // one exploration at a time: the server has one slot and the prompt cache is per conversation
 const clients = new Set();
 
@@ -175,8 +171,6 @@ function snapshot() {
     calendarConfigured: calendar.configured,
     calendarStatus: calendar.status(), // the calendar sheet's status line (sources, last sync, errors)
     desktopForeground: helper.desktopForeground,
-    pulse: pulse.view(), // { online, skew, snapshot } for the pulse panel
-    decide: decide.view(), // { online, count, items } for the waiting-on-you panel
     // desktop mode's default for the background_folder setting (config.json backgrounds.folder)
     backgroundsFolder: cfg.backgrounds.folder,
   };
@@ -288,7 +282,6 @@ wss.on('connection', (ws) => {
       case 'store.set':
         if (store.set(m.key, m.value)) {
           for (const c of clients) if (c !== ws) send(c, { t: 'store', key: m.key, value: m.value });
-          if (m.key === 'settings') decide.setPollMinutes(pollMinutesFrom(m.value)); // the waiting-on-you sheet's refresh pace
         }
         break;
       case 'calendar.refresh': calendar.refresh(); break;
@@ -342,10 +335,6 @@ wss.on('connection', (ws) => {
       case 'gh.check':
         send(ws, { t: 'gh.check', reqId: m.reqId, github: await github.check(), llm: { status: llm.status, reason: llm.reason, model: cfg.llm.model ? path.basename(llm.model) : '' } });
         break;
-      // pulse panel click: opens the fixed airhub pulse page; the widget never sends a url
-      case 'pulse.open': send(ws, { t: 'pulse.opened', reqId: m.reqId, ok: pulse.openPage() }); break;
-      // waiting-on-you panel click: opens the fixed airhub decide page; the widget never sends a url
-      case 'decide.open': send(ws, { t: 'decide.opened', reqId: m.reqId, ok: decide.openPage() }); break;
       // local model drafts an issue from a one-line note. the repo's labels come from github.js
       // (allowlist + real label list), never from the client; with no repo the note is routed
       // among the repos that have a hint in config. a repo the widget only kept from the last
@@ -462,9 +451,6 @@ notifs.on('changed', (items) => broadcast({ t: 'notifs', items }));
 llm.on('status', (s) => broadcast({ t: 'llm.status', ...s }));
 calendar.on('changed', (events) => broadcast({ t: 'events', events }));
 calendar.on('status', /** @param {import('./calendar.js').CalendarStatus} status - the new status @returns {void} */ (status) => broadcast({ t: 'calendar.status', status }));
-// label last: the view's fields can never override the message type
-pulse.on('changed', /** @param {import('./pulse.js').PulseView} v - the new view @returns {void} */ (v) => broadcast({ ...v, t: 'pulse' }));
-decide.on('changed', /** @param {import('./decide.js').DecideView} v - the new view @returns {void} */ (v) => broadcast({ ...v, t: 'decide' }));
 
 /**
  * Starts HudHost.exe when desktopHost.enabled is set and the block is valid; logs why not otherwise.
@@ -488,9 +474,6 @@ server.listen(cfg.port, '127.0.0.1', () => {
   startDesktopHost(); // after listen: the host's page loads from this server
   notifs.start();
   calendar.start();
-  pulse.start();
-  decide.setPollMinutes(pollMinutesFrom(store.data.settings));
-  decide.start();
   llm.start();
   if (enrichLlm !== llm) enrichLlm.start();
   if (!enricher.configured) log(`llm: enrich off (${!cfg.llm.enrich.enabled ? 'disabled' : 'prompt or model missing'})`);
@@ -500,8 +483,6 @@ function shutdown() {
   store.flush();
   helper.stop();
   host.stop();
-  pulse.stop();
-  decide.stop();
   llm.stop();
   voice.stop();
   if (enrichLlm !== llm) enrichLlm.stop();

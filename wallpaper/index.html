@@ -157,32 +157,13 @@
       </div>
     </section>
 
-    <!-- pulse: claude spend, limits and health from airhub (pulse.js fills it); a click on the
-         body opens the airhub pulse page through the companion -->
-    <section class="win" data-win="pulse" id="w-pulse" data-minw="240" data-minh="200">
-      <header class="win-bar">
-        <span class="win-title">Pulse</span>
-        <span class="spacer"></span>
-        <span class="pulse-status" id="pulse-status"></span>
-      </header>
-      <div class="win-body pulse-body" id="pulse-body" title="Open the pulse page">
-        <div class="pulse-spend" id="pulse-spend">
-          <span class="pulse-today" id="pulse-today"></span>
-          <span class="pulse-rate" id="pulse-rate"></span>
-        </div>
-        <div class="pulse-limit" id="pulse-five"></div>
-        <div class="pulse-limit" id="pulse-seven"></div>
-        <div class="pulse-health" id="pulse-health"></div>
-      </div>
-    </section>
-
     <!-- wallpaper: the background folder's controller (wallpaper-widget.js fills it); the
          buttons carry data-wp and their glyphs come from the script -->
     <section class="win" data-win="wallpaper" id="w-wallpaper" data-minw="200" data-minh="100">
       <header class="win-bar">
         <span class="win-title">Wallpaper</span><span class="count" id="wp-count"></span>
         <span class="spacer"></span>
-        <span class="pulse-status" id="wp-status"></span>
+        <span class="win-status" id="wp-status"></span>
       </header>
       <div class="win-body wp-body">
         <div class="wp-name" id="wp-name"></div>
@@ -194,22 +175,6 @@
           <button class="bar-btn icon" data-wp="fav" title="Favourite: shown more often" aria-label="Favourite" aria-pressed="false"></button>
           <button class="bar-btn icon" data-wp="hide" title="Hide from the rotation" aria-label="Hide from the rotation"></button>
         </div>
-      </div>
-    </section>
-
-    <!-- waiting on you: open decisions from airhub (decide.js fills it); a click on the body opens
-         the airhub decide page through the companion -->
-    <section class="win" data-win="decide" id="w-decide" data-minw="200" data-minh="160">
-      <header class="win-bar">
-        <span class="win-title">Waiting on you</span><span class="count" id="decide-count"></span>
-        <span class="spacer"></span>
-        <span class="pulse-status" id="decide-status"></span>
-      </header>
-      <div class="win-body decide-body" id="decide-body" title="Open the decide page">
-        <div class="decide-meta" id="decide-meta"></div>
-        <div class="decide-question" id="decide-question"></div>
-        <div class="decide-rec" id="decide-rec"></div>
-        <ul class="decide-next" id="decide-next"></ul>
       </div>
     </section>
 
@@ -258,8 +223,6 @@
   <script src="js/todo.js"></script>
   <script src="js/todo-settings.js"></script>
   <script src="js/notifications.js"></script>
-  <script src="js/pulse.js"></script>
-  <script src="js/decide.js"></script>
   <script src="js/terminal.js"></script>
   <script src="js/main.js"></script>
 </body>
