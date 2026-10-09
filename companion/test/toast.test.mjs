@@ -25,8 +25,9 @@ test('one toast area, announced politely to screen readers', async () => {
 });
 
 test('an info toast shows its text and goes away by itself', async () => {
-  await hud.evaluate(() => HUD.toast('Layout saved', { ms: 150 }));
-  assert.deepEqual(await toasts(), [{ text: 'Layout saved', kind: 'info', role: 'status', undo: false }]);
+  // read in the same page turn: a second round trip can outlast the 150 ms under load
+  const shown = await hud.evaluate(() => { HUD.toast('Layout saved', { ms: 150 }); const t = document.querySelector('#toasts .toast'); return [t.querySelector('.toast-text').textContent, t.dataset.kind, t.getAttribute('role'), !!t.querySelector('.toast-undo')]; });
+  assert.deepEqual(shown, ['Layout saved', 'info', 'status', false]);
   await hud.waitFor(() => !document.querySelector('#toasts .toast'), { timeout: 2000 });
 });
 
@@ -59,7 +60,7 @@ test('relayed keys (wallpaper engine): Enter undoes, Esc dismisses, once the toa
   await hud.click('#toasts .toast-text');
   await hud.key(13);
   assert.equal(await hud.evaluate(() => window.__undone), 1);
-  await hud.evaluate(() => HUD.toast('Pulse hidden', { undo: () => { window.__undone++; } }));
+  await hud.evaluate(() => HUD.toast('Todo hidden', { undo: () => { window.__undone++; } }));
   await hud.click('#toasts .toast-text');
   await hud.key(27);
   assert.deepEqual(await toasts(), []);

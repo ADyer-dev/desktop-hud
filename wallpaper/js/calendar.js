@@ -239,6 +239,8 @@ HUD.calendar = (function () {
   let sheetEl = null;
   let loadError = '';
   let saveChain = Promise.resolve();
+  /** @type {Promise<void>} the open sheet's read of the list; a save waits for it */
+  let loading = Promise.resolve();
 
   /**
    * Turns an account into what the companion route takes: a typed address as text, a saved one as { set: true }.
@@ -262,6 +264,7 @@ HUD.calendar = (function () {
    */
   function save(next, { redraw = true } = {}) {
     const run = /** @returns {Promise<boolean>} whether it was stored */ async () => {
+      await loading;
       if (!accounts) return false;
       try {
         const values = await HUD.widgets.writeConfig('calendar', { sources: next(accounts.map((a) => ({ ...a }))).map(toWire) });
@@ -562,10 +565,13 @@ HUD.calendar = (function () {
    */
   function renderSheet(el) {
     sheetEl = el;
+    // the list from the last opening may be out of date: rows show once the companion's arrives,
+    // so nothing is edited against an old list and the rows never jump under the pointer
+    accounts = null;
     drafts = [];
     replacing.clear();
     draw();
-    load();
+    loading = load();
     return /** @returns {void} */ () => {
       if (sheetEl && accounts) {
         for (const row of sheetEl.querySelectorAll('.cal-src[data-id]')) {

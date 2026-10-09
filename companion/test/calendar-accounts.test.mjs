@@ -10,6 +10,8 @@ const NEW_URL = 'https://calendar.google.com/calendar/ical/x/private-TYPEDSECRET
 let stored = [];
 const puts = [];
 let testReply = { ok: true, count: 12 };
+/** @type {Promise<void>|null} while set, GET replies wait for it (a slow companion) */
+let holdGet = null;
 
 /**
  * Builds the two saved sources every test starts from, as the companion masks them.
@@ -32,7 +34,8 @@ const seed = () => [
 function route(url, res, req) {
   let body = '';
   req.on('data', /** @param {Buffer} c - a chunk @returns {void} */ (c) => { body += c; });
-  req.on('end', /** @returns {void} */ () => {
+  req.on('end', /** @returns {Promise<void>} */ async () => {
+    if (req.method === 'GET' && holdGet) await holdGet;
     if (req.method === 'PUT') {
       const patch = JSON.parse(body);
       puts.push(patch);
@@ -162,6 +165,24 @@ test('the switch and the name save at once', async () => {
   assert.equal(body.sources.find((s) => s.id === 'cal-1').name, 'Personal');
 });
 
+test('a reopened sheet waits for the companion list instead of drawing the last one', async () => {
+  await openSheet();
+  await hud.evaluate(() => HUD.widgets.closeSheet());
+  stored = [seed()[0]];
+  /** @type {() => void} */
+  let release = () => {};
+  holdGet = new Promise((r) => { release = r; });
+  try {
+    await hud.evaluate(() => HUD.widgets.openSheet('calendar'));
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(await hud.evaluate(() => document.querySelectorAll('#widget-sheet .cal-src').length), 0, 'no rows from the last opening');
+  } finally {
+    release();
+    holdGet = null;
+  }
+  await hud.waitFor(() => document.querySelectorAll('#widget-sheet .cal-src[data-id]').length === 1);
+});
+
 test('Remove hides the row and offers Undo; Undo brings it back without a save', async () => {
   await openSheet();
   await hud.click('#widget-sheet .cal-src[data-id="work"] .cal-src-remove');
@@ -181,6 +202,24 @@ test('Remove saves once its toast leaves without Undo', async () => {
   const body = await waitPut(1);
   assert.deepEqual(body.sources.map((s) => s.id), ['cal-1']);
   assert.deepEqual((await rows()).map((r) => r.id), ['cal-1']);
+});
+
+test('a Remove whose toast leaves while the sheet reloads is still saved', async () => {
+  await openSheet();
+  await hud.click('#widget-sheet .cal-src[data-id="work"] .cal-src-remove');
+  await hud.evaluate(() => HUD.widgets.closeSheet());
+  /** @type {() => void} */
+  let release = () => {};
+  holdGet = new Promise((r) => { release = r; });
+  try {
+    await hud.evaluate(() => HUD.widgets.openSheet('calendar'));
+    await hud.click('#toasts .toast-close');
+  } finally {
+    release();
+    holdGet = null;
+  }
+  const body = await waitPut(1);
+  assert.deepEqual(body.sources.map((s) => s.id), ['cal-1']);
 });
 
 test('Test reads a saved calendar by id and reports its event count', async () => {
