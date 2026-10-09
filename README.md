@@ -126,7 +126,8 @@ and the HUD moves back when it returns.
    and the key relay; the companion log warns when both connect).
 2. Run `install.ps1 -Restart` (this ends every terminal session). It downloads the pinned
    WebView2 SDK (checked by SHA-256 and Microsoft's signature), runs the C# unit tests, builds
-   `HudHost.exe`, and skips the Wallpaper Engine sync while desktop mode is on.
+   `HudHost.exe`, and skips the Wallpaper Engine sync while desktop mode is on. Without desktop
+   mode none of this runs; if `companion.log` says `host missing`, run `install.ps1 -DesktopHost`.
 3. The HUD covers the desktop icons on its monitor: hide them (right-click the desktop → View →
    Show desktop icons) or delete them.
 4. To see the Windows wallpaper, turn off **Dark Girl background** in the HUD's Settings; a
@@ -520,7 +521,7 @@ Every HUD log is in one folder: `companion/data/logs/`.
 Each file rotates at 2 MiB: `name.log` becomes `name.log.1`, older files shift up to
 `name.log.5`, and the oldest is deleted.
 
-`install.ps1` adds three shortcuts to the Start menu and the desktop. Each runs as you (no
+`install.ps1` adds two shortcuts to the Start menu and the desktop. Each runs as you (no
 admin prompt) and ends with a Windows notification:
 
 - **Restart HUD** (`scripts/restart-hud.ps1`): stops the companion, HudHost, HudHelper, the
@@ -529,13 +530,10 @@ admin prompt) and ends with a Windows notification:
   terminal session in the HUD ends. Other llama-servers and other node processes keep running.
 - **Start HUD** (`scripts/start-hud.ps1`): does nothing when the companion already answers;
   otherwise the same as Restart HUD.
-- **Restart airhub** (`scripts/restart-airhub.ps1`): runs polyframe's
-  `airhub/server/restart-server.ps1`. Only created when polyframe is cloned next to
-  desktop-hud.
 
 When the companion does not answer, the notification shows the log folder, an **Open logs**
 button, and the last 20 lines of `companion-stderr.log` (when it has text) or `companion.log`.
-Add `-WhatIf` to any of the three scripts to see what it would stop and start without
+Add `-WhatIf` to either script to see what it would stop and start without
 touching anything. Self-tests: `scripts/tests/hud-control.test.ps1` (part of `npm test`).
 
 ## Development

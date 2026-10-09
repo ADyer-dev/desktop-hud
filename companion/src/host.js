@@ -80,6 +80,8 @@ export class Host {
   /**
    * Starts supervising: spawns HudHost.exe and keeps it running until stop().
    *
+   * @remarks A missing HudHost.exe is logged once and nothing is spawned or retried; install.ps1
+   * builds it only when the desktop host is wanted (-DesktopHost or desktopHost.enabled).
    * @param {{port: number, token: string, monitor: string, pid: number}} config - sent to the host on stdin
    * @returns {void}
    * @example
@@ -88,10 +90,6 @@ export class Host {
   start(config) {
     this.config = config;
     this.stopped = false;
-    if (!this.exists(this.exe)) {
-      this.log(`host missing (${this.exe}) - desktop mode disabled. Run install.ps1.`);
-      return;
-    }
     this.#spawn();
   }
 
@@ -99,10 +97,16 @@ export class Host {
    * Spawns one host process and wires its output, its exit and the respawn.
    *
    * @returns {void}
+   * @remarks Checks for the exe on every spawn: a missing exe logs once and ends the respawns
+   * instead of retrying a spawn that cannot succeed.
    */
   #spawn() {
     this.respawnTimer = null;
     if (this.stopped) return;
+    if (!this.exists(this.exe)) {
+      this.log(`host missing (${this.exe}) - desktop mode is off. Run install.ps1 -DesktopHost to build it.`);
+      return;
+    }
     const startedAt = this.now();
     // windowsHide stays false: for a gui exe it puts SW_HIDE into STARTUPINFO, and windows
     // applies that to the first window the process shows, which is the HUD itself

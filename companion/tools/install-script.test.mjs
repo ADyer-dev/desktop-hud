@@ -52,6 +52,71 @@ test('desktop mode skips the Wallpaper Engine sync and says why', () => {
   assert.ok(install.includes('skipping the Wallpaper Engine sync'));
 });
 
+/**
+ * Returns the brace-delimited block that starts at the first '{' at or after `from`.
+ *
+ * @param {string} text - the script text
+ * @param {number} from - index at or before the opening brace
+ * @returns {{start: number, end: number, body: string}} the block's span and its text, braces included
+ * @throws {Error} when no opening brace follows or the braces never balance
+ * @example
+ * blockAt(install, install.indexOf('if ($WantHost) {')).body;
+ */
+function blockAt(text, from) {
+  const start = text.indexOf('{', from);
+  if (start < 0) throw new Error(`no block at ${from}`);
+  let depth = 0;
+  for (let i = start; i < text.length; i++) {
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}' && --depth === 0) return { start, end: i + 1, body: text.slice(start, i + 1) };
+  }
+  throw new Error(`unbalanced block at ${start}`);
+}
+
+const WEBVIEW2_CALL = "& (Join-Path $helperDir 'get-webview2.ps1')";
+
+test('-DesktopHost is a documented switch', () => {
+  assert.match(install, /\.PARAMETER DesktopHost\s/);
+  assert.match(/param\(([\s\S]*?)\n\)/.exec(install)[1], /\[switch\]\$DesktopHost/);
+});
+
+test('$WantHost is the switch, desktopHost.enabled in config.json, or a built HudHost.exe, set before any host step', () => {
+  const m = /\$WantHost = (.*)/.exec(install);
+  assert.ok(m, '$WantHost exists');
+  assert.match(m[1], /\$DesktopHost/);
+  assert.match(m[1], /Test-Path \$hostExe/);
+  assert.match(install.slice(0, m.index), /desktopHost\.enabled -eq \$true/);
+  const firstCall = install.indexOf('Stop-DesktopHost', install.indexOf('function Stop-DesktopHost') + 30);
+  assert.ok(m.index < firstCall, '$WantHost is set before the first Stop-DesktopHost call');
+});
+
+test('the WebView2 download and the HudHost build run only inside if ($WantHost)', () => {
+  const at = install.indexOf(WEBVIEW2_CALL);
+  const gate = install.lastIndexOf('if ($WantHost) {', at);
+  assert.ok(gate >= 0, 'a $WantHost gate precedes the get-webview2.ps1 call');
+  const block = blockAt(install, gate);
+  assert.equal(install.split(WEBVIEW2_CALL).length - 1, 1, 'get-webview2.ps1 is called once');
+  for (const needle of [WEBVIEW2_CALL, "'tests\\run-tests.ps1'", "Step 'Compiling HudHost.exe'", 'Get-Process HudHost']) {
+    const i = install.indexOf(needle, block.start);
+    assert.ok(i > block.start && i < block.end, `${needle} is inside the gate`);
+  }
+});
+
+test('nothing stops or starts HudHost unless the host is wanted', () => {
+  const fnAt = install.indexOf('function Stop-DesktopHost');
+  const fn = blockAt(install, fnAt);
+  const gate = blockAt(install, install.lastIndexOf('if ($WantHost) {', install.indexOf(WEBVIEW2_CALL)));
+  const outside = install.slice(0, fnAt) + install.slice(fn.end, gate.start) + install.slice(gate.end);
+  const calls = outside.split('\n').filter((l) => l.includes('Stop-DesktopHost'));
+  assert.equal(calls.length, 2);
+  for (const l of calls) assert.match(l, /if \(\$WantHost\) \{ Stop-DesktopHost \}/);
+  assert.ok(!/Get-Process HudHost|Start-Process[^\n]*HudHost/.test(outside.replace(/^.*Stop-DesktopHost.*$/gm, '')));
+});
+
+test('README names install.ps1 -DesktopHost', () => {
+  assert.match(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8'), /install\.ps1 -DesktopHost/);
+});
+
 test('stop-companion.ps1 stops HudHost too', () => {
   assert.match(stop, /Get-Process HudHost -ErrorAction SilentlyContinue \| Stop-Process -Force/);
 });

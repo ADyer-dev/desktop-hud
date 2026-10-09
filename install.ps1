@@ -12,6 +12,8 @@
                        Without it a running companion is never touched, even after companion changes.
 .PARAMETER WallpaperEngineDir  Override WE install dir if auto-detect fails.
 .PARAMETER TerminalDir  Folder new terminals open in (default: the folder containing desktop-hud).
+.PARAMETER DesktopHost  Download the WebView2 SDK and build HudHost.exe (desktop mode) even while
+                       desktopHost.enabled is off. Later runs keep rebuilding it once it exists.
 #>
 param(
   [switch]$NoLlm,
@@ -19,7 +21,8 @@ param(
   [switch]$NoStart,
   [switch]$Restart,
   [string]$WallpaperEngineDir,
-  [string]$TerminalDir
+  [string]$TerminalDir,
+  [switch]$DesktopHost
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -119,6 +122,22 @@ $HelperSources = @('HudHelper.cs', 'MediaSessionPicker.cs', 'AudioAnalyzer.cs', 
 # fails the build (CS0017)
 $HostSources = @('HudHost.cs', 'HostWindow.cs', 'DesktopZOrder.cs', 'DesktopMenu.cs', 'DisplayMonitors.cs', 'PauseWatch.cs', 'HostLogic.cs') | ForEach-Object { Join-Path $Companion "helper\$_" }
 $HostUdf = Join-Path $Companion 'data\webview2'  # the host's WebView2 user data folder
+$hostExe = Join-Path $Companion 'helper\HudHost.exe'
+function Test-DesktopHostEnabled {
+  <#
+  .SYNOPSIS
+    True when companion/config.json sets desktopHost.enabled to true; false when the file is
+    missing or is not valid json.
+  #>
+  $f = Join-Path $Companion 'config.json'
+  if (-not (Test-Path $f)) { return $false }
+  try { $j = Get-Content $f -Raw | ConvertFrom-Json } catch { return $false }
+  [bool]($j.PSObject.Properties['desktopHost'] -and $j.desktopHost.enabled -eq $true)
+}
+# the desktop host is wanted with -DesktopHost, with desktopHost.enabled, or once HudHost.exe is
+# built (so later runs keep rebuilding it). otherwise nothing here downloads the webview2 sdk,
+# builds HudHost, or stops it
+$WantHost = [bool]($DesktopHost -or (Test-DesktopHostEnabled) -or (Test-Path $hostExe))
 function Get-CompanionFiles {
   $files = @(Get-ChildItem (Join-Path $Companion 'src') -Filter *.js -File | Sort-Object Name | ForEach-Object { $_.FullName })
   $files += @(Join-Path $Companion 'package-lock.json') + $HelperSources + $HostSources + @(Join-Path $Companion 'config.json')
@@ -183,7 +202,7 @@ if ($running -and $Restart) {
   Step "Stopping companion (pid $($running.Id)) - every terminal session ends (-Restart)"
   Stop-Process -Id $running.Id -Force; Start-Sleep -Milliseconds 800
   Get-Process HudHelper -ErrorAction SilentlyContinue | Stop-Process -Force
-  Stop-DesktopHost
+  if ($WantHost) { Stop-DesktopHost }
 } elseif ($KeepCompanion) {
   if ($stale) {
     $names = ($changed | ForEach-Object { $_.Substring($Root.Length + 1) }) -join ', '
@@ -193,7 +212,7 @@ if ($running -and $Restart) {
   }
 } else {
   Get-Process HudHelper -ErrorAction SilentlyContinue | Stop-Process -Force  # orphaned helper from a crashed companion
-  Stop-DesktopHost  # and an orphaned desktop host
+  if ($WantHost) { Stop-DesktopHost }  # and an orphaned desktop host
 }
 
 # ---------------------------------------------------------------- 4. native helper (keyboard relay, clipboard, media keys)
@@ -221,28 +240,30 @@ if (-not (Test-Path $lpExe) -or (Get-Item $lpSrc).LastWriteTime -gt (Get-Item $l
 }
 
 # ---------------------------------------------------------------- 4b. desktop layer host (HudHost.exe, issue #1)
-# always built, whether or not desktop mode is on: the build does not depend on config. first the
-# pinned webview2 sdk (get-webview2.ps1: download, sha-256, microsoft signature), then every c#
-# unit test suite; a failure in either skips this build and leaves HudHelper alone
-$hostExe = Join-Path $Companion 'helper\HudHost.exe'
-$helperDir = Join-Path $Companion 'helper'
-& (Join-Path $helperDir 'get-webview2.ps1')
-$hostBuild = -not $LASTEXITCODE
-if (-not $hostBuild) { Write-Warning 'The WebView2 SDK is not in place (see above); HudHost.exe is not rebuilt.' }
-if ($hostBuild) {
-  & (Join-Path $helperDir 'tests\run-tests.ps1')
-  if ($LASTEXITCODE) { Write-Warning 'A C# unit test suite failed (see the FAIL lines above); HudHost.exe is not rebuilt.'; $hostBuild = $false }
-}
-if ($hostBuild) {
-  $hostRunning = [bool](Get-Process HudHost -ErrorAction SilentlyContinue)
-  $hostSrcTime = ($HostSources | ForEach-Object { (Get-Item $_).LastWriteTime } | Measure-Object -Maximum).Maximum
-  if ($hostRunning -and (Test-Path $hostExe) -and $hostSrcTime -gt (Get-Item $hostExe).LastWriteTime) {
-    Write-Warning 'The desktop host sources changed but HudHost.exe is running; it compiles on the next -Restart.'
-  } elseif (-not (Test-Path $hostExe) -or $hostSrcTime -gt (Get-Item $hostExe).LastWriteTime) {
-    Step 'Compiling HudHost.exe'
-    & (Join-Path $fw 'csc.exe') -nologo -target:winexe -platform:x64 -optimize "-out:$hostExe" -r:System.Windows.Forms.dll -r:System.Drawing.dll `
-      "-r:$helperDir\Microsoft.Web.WebView2.Core.dll" "-r:$helperDir\Microsoft.Web.WebView2.WinForms.dll" $HostSources
-    if ($LASTEXITCODE) { throw 'HudHost compile failed' }
+# only when the desktop host is wanted ($WantHost, step 3): wallpaper engine users get no download
+# and no build. first the pinned webview2 sdk (get-webview2.ps1: download, sha-256, microsoft
+# signature), then every c# unit test suite; a failure in either skips this build and leaves
+# HudHelper alone
+if ($WantHost) {
+  $helperDir = Join-Path $Companion 'helper'
+  & (Join-Path $helperDir 'get-webview2.ps1')
+  $hostBuild = -not $LASTEXITCODE
+  if (-not $hostBuild) { Write-Warning 'The WebView2 SDK is not in place (see above); HudHost.exe is not rebuilt.' }
+  if ($hostBuild) {
+    & (Join-Path $helperDir 'tests\run-tests.ps1')
+    if ($LASTEXITCODE) { Write-Warning 'A C# unit test suite failed (see the FAIL lines above); HudHost.exe is not rebuilt.'; $hostBuild = $false }
+  }
+  if ($hostBuild) {
+    $hostRunning = [bool](Get-Process HudHost -ErrorAction SilentlyContinue)
+    $hostSrcTime = ($HostSources | ForEach-Object { (Get-Item $_).LastWriteTime } | Measure-Object -Maximum).Maximum
+    if ($hostRunning -and (Test-Path $hostExe) -and $hostSrcTime -gt (Get-Item $hostExe).LastWriteTime) {
+      Write-Warning 'The desktop host sources changed but HudHost.exe is running; it compiles on the next -Restart.'
+    } elseif (-not (Test-Path $hostExe) -or $hostSrcTime -gt (Get-Item $hostExe).LastWriteTime) {
+      Step 'Compiling HudHost.exe'
+      & (Join-Path $fw 'csc.exe') -nologo -target:winexe -platform:x64 -optimize "-out:$hostExe" -r:System.Windows.Forms.dll -r:System.Drawing.dll `
+        "-r:$helperDir\Microsoft.Web.WebView2.Core.dll" "-r:$helperDir\Microsoft.Web.WebView2.WinForms.dll" $HostSources
+      if ($LASTEXITCODE) { throw 'HudHost compile failed' }
+    }
   }
 }
 
@@ -347,12 +368,10 @@ $fragment = @{ profiles = @(
 ) }
 [IO.File]::WriteAllText((Join-Path $fragDir 'hud.json'), ($fragment | ConvertTo-Json -Depth 5), $utf8)
 
-# Restart HUD / Start HUD (scripts/restart-hud.ps1, start-hud.ps1) and Restart airhub (polyframe's
-# airhub/server/restart-server.ps1, only when that checkout sits next to this one), in the Start
-# menu and on the desktop. Re-runs overwrite them; a stale Restart airhub is removed.
-Step 'Creating Restart HUD / Start HUD / Restart airhub shortcuts'
-$AirhubRestart = Join-Path (Split-Path $Root -Parent) 'polyframe\airhub\server\restart-server.ps1'
-$hudShortcuts = Get-HudShortcutSpecs -Root $Root -AirhubScript $AirhubRestart
+# Restart HUD / Start HUD (scripts/restart-hud.ps1, start-hud.ps1), in the Start menu and on the
+# desktop. Re-runs overwrite them.
+Step 'Creating Restart HUD / Start HUD shortcuts'
+$hudShortcuts = Get-HudShortcutSpecs -Root $Root
 Set-HudShortcuts -Specs $hudShortcuts -Folders @($programs, [Environment]::GetFolderPath('Desktop'))
 
 $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'Desktop HUD companion.lnk'

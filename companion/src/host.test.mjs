@@ -26,23 +26,24 @@ function fakeProc() {
  * Builds a Host wired to fakes: a spawn that records calls, a manual clock and a manual timer list.
  *
  * @param {{exists?: boolean, out?: (msg: string) => void}} [opts] - exists: false simulates a missing HudHost.exe; out receives the host's own output
- * @returns {{host: Host, logs: string[], spawned: object[], timers: object[], setNow: (v: number) => void}} the harness
+ * @returns {{host: Host, logs: string[], spawned: object[], timers: object[], setNow: (v: number) => void, setExists: (v: boolean) => void}} the harness
  */
 function harness(opts = {}) {
   const logs = [];
   const spawned = [];
   const timers = [];
   let now = 0;
+  let present = opts.exists !== false;
   const host = new Host((m) => logs.push(m), {
     out: opts.out,
     exe: 'X:/helper/HudHost.exe',
-    exists: () => opts.exists !== false,
+    exists: () => present,
     spawn: (exe, args, options) => { const p = fakeProc(); Object.assign(p, { exe, args, options }); spawned.push(p); return p; },
     now: () => now,
     schedule: (fn, ms) => { const t = { fn, ms, cancelled: false }; timers.push(t); return t; },
     cancel: (t) => { if (t) t.cancelled = true; },
   });
-  return { host, logs, spawned, timers, setNow: (v) => { now = v; } };
+  return { host, logs, spawned, timers, setNow: (v) => { now = v; }, setExists: (v) => { present = v; } };
 }
 
 const CFG = { port: 17865, token: 'abc', monitor: 'MSI MP165 E6', pid: 4242 };
@@ -71,7 +72,19 @@ test('a missing exe is logged and nothing is spawned', () => {
   const { host, spawned, logs } = harness({ exists: false });
   host.start(CFG);
   assert.equal(spawned.length, 0);
-  assert.match(logs[0], /host missing .*Run install\.ps1/);
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /host missing .*install\.ps1 -DesktopHost/);
+});
+
+test('an exe removed before a respawn is logged once and never respawned', () => {
+  const { host, spawned, logs, timers, setExists } = harness();
+  host.start(CFG);
+  setExists(false);
+  spawned[0].emit('exit', 1, null);
+  timers[0].fn();
+  assert.equal(spawned.length, 1);
+  assert.equal(timers.length, 1);
+  assert.match(logs.at(-1), /host missing .*install\.ps1 -DesktopHost/);
 });
 
 test('stdout status lines are logged, also when a line arrives in two chunks', () => {
