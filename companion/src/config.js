@@ -61,7 +61,7 @@ export const DEFAULTS = {
     server: 'runtime/llama/llama-server.exe', // relative to companion/
     model: 'models/Qwen3.5-4B-Q4_K_M.gguf',    // relative to companion/
     port: 17866,
-    sleepSeconds: 300, // idle seconds before llama-server unloads the model (frees vram, ~1.6 s to wake)
+    sleepSeconds: 30, // idle seconds before llama-server unloads the model (frees vram, ~1.6 s to wake)
     gpuLayers: 99,     // 0 = cpu only (about 4 s per draft instead of 0.5 s)
     // prompt window. the model itself takes 262k; routing across 12 hinted repos with their live
     // label lists measured 1.4k tokens, plus the 500-token reply, so 4096 leaves room for ~30
@@ -75,6 +75,12 @@ export const DEFAULTS = {
     // labels (measured identical) and only shapes the title and body text. seed: fixed integer for
     // reproducible drafts (the bench sets one), omit for a random seed per draft. (docs/research/)
     sampling: { temperature: 0, topP: 0.8, topK: 20, minP: 0, presencePenalty: 1.5, repeatPenalty: 1.0 },
+    // staying out of the way (src/yield.js): llama-server runs at idle cpu priority with
+    // ecoqos, low memory priority and idle gpu scheduling (helper/LowPri.exe), its threads
+    // capped, and a draft waits up to gpuWaitSeconds for another program to release the gpu
+    // (utilization at or above gpuBusyPct, or a full-screen app) before refusing. threads 0 =
+    // llama-server's own default (all cores); gpuBusyPct 0 = never check
+    yield: { lowPriority: true, threads: 8, gpuBusyPct: 70, gpuWaitSeconds: 10 },
     // second stage: explore the repo's local checkout (github.repoRoots) with read-only tools
     // and rewrite the draft body with where to look, the likely cause and an approach. runs
     // after the classifier's instant draft; the form is usable throughout. off, or no checkout
@@ -115,6 +121,29 @@ export const DEFAULTS = {
     threads: 4,
     gpu: true,        // false = cpu only (small.en is still usable, a few seconds per note)
   },
+  audio: {
+    // audio-reactive feed (issue #3): true = the helper captures what the default OUTPUT device
+    // plays (wasapi loopback, never the microphone), turns it into 16 band levels plus bass, mid,
+    // treble, level and beat, and streams ~30 frames/s to the wallpaper (HUD.audio). no audio is
+    // stored anywhere; only the numbers leave the helper. off by default.
+    loopback: false,
+  },
+  desktopHost: {
+    // desktop layer host (issue #1): HudHost.exe shows the HUD at the back of the desktop on one
+    // monitor, over the normal windows wallpaper and under every app window, without wallpaper
+    // engine. off by default: wallpaper engine stays the host. monitor: "primary", "secondary"
+    // (the single non-primary monitor) or a monitor's friendly name as windows shows it in
+    // settings, e.g. "MSI MP165 E6". a missing monitor falls back to the primary
+    enabled: false,
+    monitor: 'secondary',
+  },
+  backgrounds: {
+    // background shuffle (issue #8): a folder of .jpg/.jpeg/.png/.webp pictures the HUD shows in
+    // turn behind its panels. this is the desktop mode default for the settings panel's
+    // "Background folder"; a folder typed there wins. absolute path, e.g.
+    // "C:/Users/you/Pictures/backgrounds". empty = no shuffle unless the panel sets a folder
+    folder: '',
+  },
 };
 
 function merge(base, over) {
@@ -123,6 +152,29 @@ function merge(base, over) {
     out[k] = v && typeof v === 'object' && !Array.isArray(v) ? merge(base[k] || {}, v) : v;
   }
   return out;
+}
+
+/**
+ * Checks the desktopHost config block before the companion starts HudHost.exe.
+ *
+ * @param {unknown} dh - cfg.desktopHost after the merge with DEFAULTS
+ * @returns {string[]} one actionable message per problem; empty when the block is valid
+ * @example
+ * const problems = validateDesktopHost(cfg.desktopHost);
+ * if (problems.length) log(`desktop host off: ${problems.join('; ')}`);
+ */
+export function validateDesktopHost(dh) {
+  if (!dh || typeof dh !== 'object' || Array.isArray(dh)) {
+    return ['desktopHost must be an object like { "enabled": true, "monitor": "secondary" } in companion/config.json'];
+  }
+  const problems = [];
+  if (typeof dh.enabled !== 'boolean') {
+    problems.push(`desktopHost.enabled must be true or false in companion/config.json (got ${JSON.stringify(dh.enabled)})`);
+  }
+  if (typeof dh.monitor !== 'string' || !dh.monitor.trim()) {
+    problems.push(`desktopHost.monitor must be "primary", "secondary" or a monitor name as Windows shows it (got ${JSON.stringify(dh.monitor)})`);
+  }
+  return problems;
 }
 
 export function loadConfig() {

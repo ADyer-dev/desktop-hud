@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT } from './config.js';
+import { tailLines } from './logs.js';
 
 // voice notes for the issues capture box (issue #5). the helper records while the push-to-talk
 // chord is held and hands over a 16 khz mono wav; this supervises a whisper.cpp whisper-server
@@ -71,10 +72,21 @@ const cleanTranscript = (text) => String(text ?? '')
   .slice(0, MAX_TEXT);
 
 export class Voice extends EventEmitter {
-  constructor(cfg, log) {
+  /**
+   * Creates an idle voice-note supervisor; whisper-server starts on the first note.
+   *
+   * @param {object} cfg - the voice block of config.json (server, model, port, chord, ...)
+   * @param {(msg: string) => void} log - companion logger
+   * @param {((line: string) => void) | null} [out] - receives whisper-server's own log lines (logs/whisper-server.log)
+   * @returns {Voice} the supervisor
+   * @example
+   * const voice = new Voice(cfg.voice, log, createLogger('whisper-server'));
+   */
+  constructor(cfg, log, out = null) {
     super();
     this.cfg = cfg;
     this.log = log;
+    this.out = out;
     this.server = path.resolve(ROOT, String(cfg.server || ''));
     this.model = path.resolve(ROOT, String(cfg.model || ''));
     this.proc = null;
@@ -137,19 +149,18 @@ export class Voice extends EventEmitter {
     this.proc = proc;
     this.state = 'starting';
     this.log(`voice: starting whisper-server (${path.basename(this.model)}, port ${this.cfg.port})`);
-    let tail = [];
-    proc.stderr.setEncoding('utf8');
-    proc.stderr.on('data', (chunk) => { tail = [...tail, ...chunk.split('\n')].filter(Boolean).slice(-5); });
+    const tailOf = tailLines(proc.stderr, this.out); // every line to logs/whisper-server.log
     proc.on('error', (e) => this.log(`voice: ${e.message}`));
     proc.on('exit', (code) => {
       if (this.proc === proc) { this.proc = null; this.ready = null; }
       if (this.stopped || proc.idleKill) { if (!this.stopped) this.state = 'stopped'; return; }
       const now = Date.now();
       this.crashes = [...this.crashes.filter((t) => now - t < CRASH_WINDOW_MS), now];
+      const tail = tailOf();
       const why = tail.filter((l) => /error|fail/i.test(l)).pop() || tail[tail.length - 1] || '';
       this.log(`voice: whisper-server exited (${code}) ${why}`);
       // no automatic restart: the next press starts it again, unless it keeps dying
-      if (this.crashes.length >= MAX_CRASHES) { this.state = 'error'; this.reason = `whisper-server keeps exiting (code ${code}); see data/companion.log`; }
+      if (this.crashes.length >= MAX_CRASHES) { this.state = 'error'; this.reason = `whisper-server keeps exiting (code ${code}); see data/logs/whisper-server.log`; }
       else this.state = 'stopped';
     });
     this.ready = this.#waitHealthy(proc);
@@ -173,7 +184,7 @@ export class Voice extends EventEmitter {
       await new Promise((r) => setTimeout(r, HEALTH_POLL_MS));
     }
     if (this.proc === proc) { this.log('voice: whisper-server never became healthy'); proc.kill(); }
-    throw new VoiceError(this.state === 'error' ? this.reason : 'whisper-server did not start (see data/companion.log)');
+    throw new VoiceError(this.state === 'error' ? this.reason : 'whisper-server did not start (see data/logs/whisper-server.log)');
   }
 
   // the unload policy: idleSeconds after the last note, the process goes (vram back to games)

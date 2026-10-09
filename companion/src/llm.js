@@ -3,6 +3,8 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT } from './config.js';
+import { serverArgs, lowerPriority, waitForGpu } from './yield.js';
+import { tailLines } from './logs.js';
 
 // local drafting model behind the issues tab's capture box: one short note in, an issue draft
 // out. supervises a llama-server child on loopback (portable llama.cpp build, see install.ps1)
@@ -95,10 +97,21 @@ export function draftRepo(note, repo, picked, repos) {
 const labelLines = (labels) => labels.map((l) => `- ${l.name}${l.description ? ` — ${String(l.description).slice(0, 200)}` : ''}`).join('\n') || '(none)';
 
 export class Llm extends EventEmitter {
-  constructor(cfg, log) {
+  /**
+   * Creates an idle drafting model supervisor; start() spawns llama-server.
+   *
+   * @param {object} cfg - the llm block of config.json (server, model, port, yield, ...)
+   * @param {(msg: string) => void} log - companion logger
+   * @param {((line: string) => void) | null} [out] - receives llama-server's own log lines (logs/llama-server.log)
+   * @returns {Llm} the supervisor
+   * @example
+   * const llm = new Llm(cfg.llm, log, createLogger('llama-server'));
+   */
+  constructor(cfg, log, out = null) {
     super();
     this.cfg = cfg;
     this.log = log;
+    this.out = out;
     this.server = path.resolve(ROOT, String(cfg.server || ''));
     this.model = path.resolve(ROOT, String(cfg.model || ''));
     this.prompt = fs.existsSync(PROMPT_FILE) ? fs.readFileSync(PROMPT_FILE, 'utf8').trim() : '';
@@ -138,43 +151,32 @@ export class Llm extends EventEmitter {
   start() {
     if (this.proc || this.stopped) return;
     if (!this.configured) { this.log(`llm: off (${this.reason})`); this.#set('off', this.reason); return; }
-    const args = [
-      '--model', this.model, '--host', '127.0.0.1', '--port', String(this.cfg.port),
-      '-ngl', String(this.cfg.gpuLayers), '-c', String(this.cfg.contextTokens), '-np', '1',
-      // the gguf's own chat template with thinking off: qwen3.5 thinks by default and its card says
-      // only the template's enable_thinking switch turns that off (the /nothink soft switch is not
-      // supported), which is what --reasoning off sets; the per-request chat_template_kwargs below
-      // repeats it so a server default cannot flip it back. no reasoning-preserve (granite errors
-      // under a grammar with it), no web ui, and the idle unload that keeps vram free for games
-      '--jinja', '--reasoning', 'off', '--no-reasoning-preserve', '--no-webui', '--flash-attn', 'on',
-      // prompt cache across the turns of an exploration (enrich.js): a turn only re-reads the
-      // tokens after the longest cached prefix, so the system prompt + repo map are paid once
-      '--cache-reuse', '256',
-      // mixture-of-experts models bigger than vram: the expert weights of the first N layers
-      // live in system ram (the 3B active parameters keep it fast); dense models ignore it
-      ...(Number(this.cfg.cpuMoeLayers) > 0 ? ['--n-cpu-moe', String(this.cfg.cpuMoeLayers)] : []),
-      ...(this.cfg.sleepSeconds > 0 ? ['--sleep-idle-seconds', String(this.cfg.sleepSeconds)] : []),
-    ];
+    // the flags (chat template with thinking off, idle unload, moe offload, low priority and
+    // thread cap) are built in yield.js so the bench and the companion share one definition
+    const args = serverArgs(this.cfg, this.model);
     let proc;
     try {
       proc = spawn(this.server, args, { cwd: path.dirname(this.server), stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
     } catch (e) { this.#set('error', `could not start llama-server: ${e.message}`); return; }
     this.proc = proc;
+    // background work from the first instruction: idle cpu class, ecoqos, low memory priority,
+    // idle gpu scheduling (yield.js). the user's foreground apps always win
+    if (this.cfg.yield?.lowPriority) lowerPriority(proc.pid, this.log, false);
     this.#set('starting');
     this.log(`llm: starting llama-server (${path.basename(this.model)}, port ${this.cfg.port})`);
-    // stderr is the server log; keep the last few lines for the crash message, never the token
-    let tail = [];
-    proc.stderr.setEncoding('utf8');
-    proc.stderr.on('data', (chunk) => { tail = [...tail, ...chunk.split('\n')].filter(Boolean).slice(-5); });
+    // stderr is the server log: every line goes to logs/llama-server.log, the last few also into
+    // the crash message
+    const tailOf = tailLines(proc.stderr, this.out);
     proc.on('error', (e) => this.log(`llm: ${e.message}`));
     proc.on('exit', (code) => {
       this.proc = null;
       if (this.stopped) return;
       const now = Date.now();
       this.crashes = [...this.crashes.filter((t) => now - t < CRASH_WINDOW_MS), now];
+      const tail = tailOf();
       const why = tail.filter((l) => /error|E srv/i.test(l)).pop() || tail[tail.length - 1] || '';
       this.log(`llm: llama-server exited (${code}) ${why}`);
-      if (this.crashes.length >= MAX_CRASHES) { this.#set('error', `llama-server keeps exiting (code ${code}); see data/companion.log`); return; }
+      if (this.crashes.length >= MAX_CRASHES) { this.#set('error', `llama-server keeps exiting (code ${code}); see data/logs/llama-server.log`); return; }
       this.#set('starting');
       setTimeout(() => this.start(), RESTART_DELAY_MS);
     });
@@ -188,6 +190,9 @@ export class Llm extends EventEmitter {
         const r = await fetch(`${this.#base}/health`, { signal: AbortSignal.timeout(2000) });
         if (r.ok) {
           this.lastUsed = Date.now(); // load counts as use: the idle clock starts now
+          // the full background treatment now that the cuda context exists and llama-server's
+          // own startup priority change is behind us (yield.js)
+          if (this.cfg.yield?.lowPriority) lowerPriority(proc.pid, this.log);
           this.#set('ready');
           this.log(`llm: ready in ${Date.now() - t0} ms`);
           return;
@@ -269,6 +274,9 @@ export class Llm extends EventEmitter {
     if (this.state === 'off') throw new LlmError(`drafting is off: ${this.reason}`);
     if (this.state === 'error') throw new LlmError(`drafting model failed: ${this.reason}`);
     if (this.state === 'starting') throw new LlmError('the drafting model is still starting, try again in a moment');
+    // another program has the gpu (a game, a render, a full-screen app): wait a little, then
+    // refuse rather than wake the model into its vram and time slices (yield.js)
+    if (!this.busy && !(await waitForGpu(this.cfg.yield, this.lastUsed, this.log))) throw new LlmError('the gpu is busy with another program, try again when it is done');
     this.busy++;
     let res;
     try {

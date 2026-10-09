@@ -16,15 +16,24 @@
   --line-strong: rgb(255 255 255 / 0.16);
   --text: #ececec;
   --text-dim: #a3a3a3;
-  --text-faint: #7a7a7a;
+  --text-faint: #8b8b8b; /* 4.5:1 on the glass at its default opacity */
   --danger: #ff8a8a;
+  /* the glass itself: what the panels do to the picture behind them. photo mode darkens it */
+  --glass-filter: blur(22px) saturate(120%);
+  /* frameless text (clock, now playing overlay) sits straight on the background */
+  --ink-shadow: 0 1px 2px rgb(0 0 0 / .35);
 
   --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-display: "HUD Display", "Segoe UI Variable Display", sans-serif;
   --font-label: "HUD Label", "Segoe UI Variable Display", "Segoe UI", sans-serif;
   --font-figure: "HUD Figure", "Segoe UI Variable Display", "Segoe UI", sans-serif;
   --mono: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+  /* one radius scale: windows, then cards and popovers, controls, small chips, tags */
   --radius: 12px;
+  --r-card: 10px;
+  --r-ctl: 8px;
+  --r-sm: 6px;
+  --r-xs: 4px;
   --ease: cubic-bezier(.2, .7, .2, 1);
 }
 
@@ -49,6 +58,36 @@ ul { list-style: none; margin: 0; padding: 0; }
 #bg-layers { background: linear-gradient(#2c2c2c 0%, #8c8c8c 60%, #e6e6e6 100%); }
 #bg-layers img { position: absolute; inset: 0; width: 100%; height: 100%; }
 #bg-dim { display: block !important; background: rgb(0 0 0 / 0); pointer-events: none; }
+/* background folder shuffle (backgrounds.js): the .front image fades in over the other one */
+#bg-shuffle img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 1.5s ease; }
+#bg-shuffle img.front { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { #bg-shuffle img { transition: none; } }
+/* desktop mode (HudHost, desktop-host.js): the windows wallpaper shows through wherever the page
+   paints nothing. a theme, image or video picked in the settings still paints over it */
+html.host-desktop, html.host-desktop body, html.host-desktop #bg, html.host-desktop #bg-layers { background: transparent; }
+
+/* photos (backgrounds.js marks the page while a folder picture shows): the glass dims what it
+   blurs, and frameless text gets a soft shadow so it holds on sky and snow. a widget over a
+   bright part of the picture (.win.bg-bright: the region behind that widget, after the dim
+   setting) darkens its glass a step further, never below 72 % */
+html.bg-photo { --glass-filter: blur(24px) saturate(115%) brightness(.82); --ink-shadow: 0 1px 2px rgb(0 0 0 / .45), 0 2px 16px rgb(0 0 0 / .3); }
+html.bg-photo .win.bg-bright {
+  --glass: rgb(9 9 10 / max(.72, min(.94, calc(var(--panel-alpha) + .1))));
+  --glass-filter: blur(26px) saturate(110%) brightness(.66);
+  --ink-shadow: 0 1px 2px rgb(0 0 0 / .55), 0 2px 22px rgb(0 0 0 / .45);
+}
+html.bg-photo .hero-meta, html.bg-photo #w-media.overlay .media-title, html.bg-photo #w-media.overlay .media-artist,
+html.bg-photo #w-media.overlay .media-time { text-shadow: var(--ink-shadow); }
+/* the small frameless lines lose too much to a busy photo at their usual grey */
+html.bg-photo .hero-meta { color: rgb(255 255 255 / .9); }
+html.bg-photo #w-media.overlay .media-artist { color: rgb(255 255 255 / .82); }
+html.bg-photo #w-media.overlay .media-time { color: rgb(255 255 255 / .7); }
+/* a custom day shadow (clock sheet) takes the ink shadow's place; its variable starts with a comma */
+html.bg-photo .hero-day {
+  text-shadow: calc(var(--ca, 0) * 1px) 0 rgb(255 60 60 / .55), calc(var(--ca, 0) * -1px) 0 rgb(60 200 255 / .55) var(--clock-day-shadow, , var(--ink-shadow));
+}
+html.bg-photo #w-media.overlay .media-progress::before { background: rgb(255 255 255 / .28); box-shadow: 0 1px 3px rgb(0 0 0 / .35); }
+html.bg-photo .win.icon-widget, html.bg-photo .hud-icon { filter: drop-shadow(0 1px 3px rgb(0 0 0 / .5)); }
 
 /* ---------------------------------------------------------------- windows */
 #hud { position: fixed; inset: 0; z-index: 1; }
@@ -57,7 +96,7 @@ ul { list-style: none; margin: 0; padding: 0; }
   background: var(--glass);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  backdrop-filter: blur(22px) saturate(120%);
+  backdrop-filter: var(--glass-filter);
   box-shadow: 0 1px 0 var(--glass-hi) inset, 0 18px 40px -12px rgb(0 0 0 / .55);
   transition: border-color .2s, box-shadow .2s;
 }
@@ -80,13 +119,13 @@ body.layout-locked .win-bar { cursor: default; }
 .win-body { flex: 1; min-height: 0; padding: .8em .95em; overflow: hidden; }
 
 .bar-btn {
-  font-size: .8em; color: var(--text-dim); height: 2.1em; padding: 0 .75em; border-radius: 7px;
+  font-size: .8em; color: var(--text-dim); height: 2.1em; padding: 0 .75em; border-radius: var(--r-ctl);
   display: inline-flex; align-items: center; gap: .35em; white-space: nowrap; transition: background .15s, color .15s;
 }
 .bar-btn span { font-size: 1.35em; line-height: 1; margin-top: -.08em; }
 .bar-btn:hover { background: rgb(255 255 255 / .08); color: var(--text); }
 .bar-btn.icon { width: 2.1em; padding: 0; justify-content: center; font-size: .95em; }
-.bar-tab { padding: .45em .8em; border-radius: 7px; }
+.bar-tab { padding: .45em .8em; border-radius: var(--r-ctl); }
 .bar-tab.active { color: var(--text); background: rgb(255 255 255 / .07); }
 
 .win-resize {
@@ -104,7 +143,7 @@ body.layout-locked .win-resize { display: none; }
   position: relative; display: grid; place-items: center; flex: none;
   width: calc(34px * var(--scale)); height: calc(34px * var(--scale)); border-radius: 50%;
   color: var(--text-faint); background: var(--glass); border: 1px solid var(--line);
-  backdrop-filter: blur(22px) saturate(120%);
+  backdrop-filter: var(--glass-filter);
   box-shadow: 0 1px 0 var(--glass-hi) inset, 0 8px 20px -8px rgb(0 0 0 / .5);
   transition: color .15s, background .15s, border-color .15s;
 }
@@ -149,7 +188,7 @@ body.layout-locked .win.icon-widget { cursor: pointer; } /* locked: still a butt
 .hud-input, .note textarea {
   width: 100%; font: inherit; color: var(--text);
   background: rgb(255 255 255 / .04); border: 1px solid var(--line);
-  border-radius: 8px; padding: .6em .8em; outline: none; user-select: text;
+  border-radius: var(--r-ctl); padding: .6em .8em; outline: none; user-select: text;
 }
 .hud-input:focus, .hud-input.editing { border-color: rgb(var(--accent-rgb) / .45); background: rgb(255 255 255 / .07); }
 .hud-input::placeholder { color: var(--text-faint); }
@@ -159,50 +198,107 @@ textarea.hud-input.autogrow { max-height: calc(132px * var(--scale)); line-heigh
 .empty { color: var(--text-faint); font-size: .92em; padding: .5em 0; }
 
 /* ---------------------------------------------------------------- clock (hero) */
-#w-clock { align-items: center; justify-content: center; text-align: center; color: #f4f4f4; }
+/* --clock-* variables come from the clock sheet (clock-style.js styleVars). clock.js sets one only
+   while its setting differs from the default, so each fallback below is the default look. a date or
+   time variable that is not set makes its property inherit from .hero-meta (an unset var() is
+   invalid at computed-value time, and these properties inherit) */
+#w-clock { align-items: var(--clock-align, center); justify-content: center; text-align: var(--clock-text-align, center); color: #f4f4f4; }
 .hero-day {
-  font-family: var(--font-display); font-size: var(--hero-size, 64px); line-height: 1;
-  letter-spacing: .18em; margin-right: -.18em; /* optically re-centre tracked text */
+  font-family: var(--clock-day-font, var(--font-display)); font-size: calc(var(--hero-size, 64px) * var(--clock-day-size, 1)); line-height: 1;
+  font-weight: var(--clock-day-weight, normal); text-transform: var(--clock-day-case, uppercase); color: var(--clock-day-color);
+  letter-spacing: var(--clock-day-tracking, .18em); margin-right: calc(var(--clock-day-tracking, .18em) * -1); /* optically re-centre tracked text */
   white-space: nowrap;
-  text-shadow: calc(var(--ca, 0) * 1px) 0 rgb(255 60 60 / .55), calc(var(--ca, 0) * -1px) 0 rgb(60 200 255 / .55);
+  -webkit-text-stroke: var(--clock-day-stroke); paint-order: stroke fill;
+  text-shadow: calc(var(--ca, 0) * 1px) 0 rgb(255 60 60 / .55), calc(var(--ca, 0) * -1px) 0 rgb(60 200 255 / .55) var(--clock-day-shadow,);
+}
+.hero-date {
+  font-family: var(--clock-date-font); font-size: calc(1em * var(--clock-date-size)); font-weight: var(--clock-date-weight);
+  letter-spacing: var(--clock-date-tracking); text-transform: var(--clock-date-case); color: var(--clock-date-color);
+  text-shadow: var(--clock-date-shadow); -webkit-text-stroke: var(--clock-date-stroke); paint-order: stroke fill;
+}
+.hero-time {
+  font-family: var(--clock-time-font); font-size: calc(1em * var(--clock-time-size)); font-weight: var(--clock-time-weight);
+  letter-spacing: var(--clock-time-tracking); text-transform: var(--clock-time-case); color: var(--clock-time-color);
+  text-shadow: var(--clock-time-shadow); -webkit-text-stroke: var(--clock-time-stroke); paint-order: stroke fill;
 }
 .hero-meta {
-  margin-top: calc(var(--hero-size, 64px) * .28);
+  margin-top: calc(var(--hero-size, 64px) * .28 * var(--clock-spacing, 1));
   display: flex; align-items: center; gap: .9em;
   font-family: var(--font-figure); font-weight: 700; font-size: calc(var(--hero-size, 64px) * .22);
   letter-spacing: .28em; color: rgb(255 255 255 / .82); text-transform: uppercase; white-space: nowrap;
 }
 .hero-sep { width: 1.6em; height: 1px; background: currentColor; opacity: .5; }
 
+/* clock sheet (clock-sheet.js): a live preview that stays in view, then one section per part */
+.clock-preview {
+  --hero-size: 40px;
+  position: sticky; top: -.4em; /* the sheet body's top padding: nothing scrolls past above it */ z-index: 1; margin: .2em 0 .6em; padding: 1.1em 1.2em 1.2em;
+  display: flex; flex-direction: column; align-items: var(--clock-align, center); text-align: var(--clock-text-align, center);
+  color: #f4f4f4; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-card);
+  background: linear-gradient(160deg, #2a2a2e, #101012 70%);
+}
+.clock-group { border-bottom: 1px solid var(--line); }
+.clock-group > summary {
+  display: flex; align-items: center; gap: .6em; padding: .55em 0; cursor: pointer; list-style: none;
+  font-family: var(--font-label); font-size: .74em; letter-spacing: .2em; text-transform: uppercase; color: var(--text-dim);
+}
+.clock-group > summary::-webkit-details-marker { display: none; }
+.clock-group > summary::before { content: "\25B8"; transition: rotate .15s var(--ease); }
+.clock-group[open] > summary::before { rotate: 90deg; }
+.clock-group > summary .clock-reset { margin-left: auto; font-family: var(--font); font-size: 1.15em; letter-spacing: 0; text-transform: none; padding: .2em .7em; }
+.clock-row { display: flex; align-items: center; gap: .8em; padding: .3em 0; }
+.clock-row > .settings-label { flex-basis: 11em; }
+.clock-row:has(.clock-font, .clock-pattern-wrap) { align-items: flex-start; }
+.clock-row:has(.clock-font, .clock-pattern-wrap) > .settings-label { padding-top: .35em; }
+.clock-row .settings-readout { flex-basis: 4.6em; white-space: nowrap; }
+.clock-row .settings-seg { flex-wrap: wrap; }
+.clock-presets { display: flex; flex-wrap: wrap; gap: .35em; }
+.clock-presets .bar-btn { height: auto; font-size: .8em; padding: .3em .65em; border: 1px solid var(--line); border-radius: var(--r-ctl); }
+.clock-presets .bar-btn.active { color: var(--text); border-color: rgb(var(--accent-rgb) / .4); background: rgb(var(--accent-rgb) / .1); }
+.clock-pattern-wrap { flex: 1; display: flex; flex-direction: column; gap: .4em; min-width: 0; }
+.clock-help { font-size: .78em; line-height: 1.5; color: var(--text-faint); }
+.clock-font { flex: 1; display: flex; flex-direction: column; gap: .4em; min-width: 0; }
+.clock-font-btn { align-self: flex-start; max-width: 100%; padding: .3em .75em; border: 1px solid var(--line); border-radius: var(--r-ctl); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clock-font-btn.open { border-color: rgb(var(--accent-rgb) / .4); }
+.clock-font-pick { display: flex; flex-direction: column; gap: .35em; }
+.clock-font-list { max-height: 12em; overflow-y: auto; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-sm); padding: .2em; }
+.clock-font-opt { flex: none; text-align: left; padding: .3em .55em; border-radius: var(--r-xs); font-size: 1.05em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clock-font-opt:hover { background: rgb(255 255 255 / .06); }
+.clock-font-opt.active { background: rgb(var(--accent-rgb) / .14); color: var(--text); }
+.clock-font-note { font-size: .78em; color: var(--text-faint); }
+
 /* ---------------------------------------------------------------- calendar */
 .cal-body { display: flex; flex-direction: column; padding-top: .6em; }
 .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 2px; text-align: center; flex: none; }
 .cal-dow { font-family: var(--font-label); font-size: .6em; letter-spacing: .15em; color: var(--text-faint); padding-bottom: .5em; }
 .cal-day {
-  position: relative; height: calc(26px * var(--scale)); display: grid; place-items: center; border-radius: 6px;
+  position: relative; height: calc(26px * var(--scale)); display: grid; place-items: center; border-radius: var(--r-sm);
   font-family: var(--font-figure); font-size: .88em; color: var(--text); transition: background .15s;
 }
 .cal-day:hover { background: rgb(255 255 255 / .07); }
 .cal-day.other { color: var(--text-faint); }
 .cal-day.today { background: #f2f2f2; color: #111; }
 .cal-day.selected:not(.today) { box-shadow: inset 0 0 0 1px rgb(255 255 255 / .5); }
-.cal-day.has-events::after { content: ""; position: absolute; bottom: 3px; width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: .7; }
+.cal-day.has-events::after { content: ""; position: absolute; bottom: 3px; width: 3px; height: 3px; border-radius: 50%; background: var(--cal-color, currentColor); opacity: .7; }
+.cal-day.has-events[style*="--cal-color"]::after { width: 4px; height: 4px; opacity: 1; }
 .cal-agenda { margin-top: .7em; padding-top: .6em; border-top: 1px solid var(--line); overflow-y: auto; flex: 1; min-height: 0; }
 .agenda-day { font-family: var(--font-label); font-size: .62em; letter-spacing: .18em; text-transform: uppercase; color: var(--text-faint); margin: .8em 0 .35em; }
 .agenda-day:first-child { margin-top: 0; }
 .agenda-item { display: flex; gap: .7em; padding: .25em 0; font-size: .92em; }
+/* each event carries its calendar's color (calendar sheet, issue #13) as a thin bar on the left */
+.agenda-item.colored { box-shadow: inset 2px 0 0 var(--cal-color); padding-left: .6em; }
 .agenda-time { color: var(--text-dim); min-width: 4.4em; font-family: var(--font-figure); font-size: .9em; padding-top: .1em; }
 .agenda-title { flex: 1; min-width: 0; }
 .agenda-item.now .agenda-title { color: #fff; font-weight: 600; }
 .agenda-item.past { opacity: .4; }
 .agenda-loc { display: block; color: var(--text-faint); font-size: .88em; }
 /* a meeting with a google meet link: the row opens the call on click and carries a small tag */
-.agenda-item.meet { cursor: pointer; margin: 0 -.4em; padding-left: .4em; padding-right: .4em; border-radius: 6px; transition: background .15s; }
+.agenda-item.meet { cursor: pointer; margin: 0 -.4em; padding-left: .4em; padding-right: .4em; border-radius: var(--r-sm); transition: background .15s; }
 .agenda-item.meet:hover { background: rgb(255 255 255 / .05); }
 .agenda-item.meet:hover .agenda-title { color: var(--text); }
 .agenda-item.opening { opacity: .55; }
 .agenda-item.nope { animation: nope .4s; } /* keyframes: notifications section */
-.agenda-meet { display: inline-block; margin-left: .55em; padding: .05em .45em; vertical-align: .1em; font-family: var(--font-label); font-size: .6em; letter-spacing: .14em; text-transform: uppercase; color: var(--text-dim); border: 1px solid rgb(var(--accent-rgb) / .3); border-radius: 4px; }
+.agenda-meet { display: inline-block; margin-left: .55em; padding: .05em .45em; vertical-align: .1em; font-family: var(--font-label); font-size: .6em; letter-spacing: .14em; text-transform: uppercase; color: var(--text-dim); border: 1px solid rgb(var(--accent-rgb) / .3); border-radius: var(--r-xs); }
 .agenda-item.now .agenda-meet { color: #fff; border-color: rgb(var(--accent-rgb) / .6); }
 
 /* ---------------------------------------------------------------- terminal */
@@ -211,7 +307,7 @@ textarea.hud-input.autogrow { max-height: calc(132px * var(--scale)); line-heigh
 .term-tabs { display: flex; gap: .25em; flex: 1; min-width: 0; overflow: hidden; align-self: stretch; align-items: center; }
 .term-tab {
   display: flex; align-items: center; gap: .55em; height: calc(30px * var(--scale)); padding: 0 .4em 0 .75em;
-  border-radius: 8px; color: var(--text-dim); min-width: 0; max-width: 15em; cursor: pointer;
+  border-radius: var(--r-ctl); color: var(--text-dim); min-width: 0; max-width: 15em; cursor: pointer;
   border: 1px solid transparent; transition: background .15s, color .15s;
 }
 .term-tab:hover { background: rgb(255 255 255 / .05); color: var(--text); }
@@ -221,19 +317,19 @@ textarea.hud-input.autogrow { max-height: calc(132px * var(--scale)); line-heigh
 .term-tab .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9em; }
 .term-tab .dot { width: 6px; height: 6px; border-radius: 50%; background: #fff; opacity: 0; flex: none; transition: opacity .3s; }
 .term-tab.activity:not(.active) .dot { opacity: .8; }
-.term-tab .close { opacity: 0; width: 1.5em; height: 1.5em; border-radius: 5px; display: grid; place-items: center; font-size: .8em; flex: none; }
+.term-tab .close { opacity: 0; width: 1.5em; height: 1.5em; border-radius: var(--r-sm); display: grid; place-items: center; font-size: .8em; flex: none; }
 .term-tab:hover .close, .term-tab.active .close { opacity: .55; }
 .term-tab .close:hover { opacity: 1; background: rgb(255 255 255 / .12); }
 .term-panes { display: grid; gap: 6px; padding: 6px; }
-.term-pane { position: relative; min-height: 0; min-width: 0; border-radius: 8px; padding: 8px 4px 4px 10px; border: 1px solid transparent; }
+.term-pane { position: relative; min-height: 0; min-width: 0; border-radius: var(--r-ctl); padding: 8px 4px 4px 10px; border: 1px solid transparent; }
 .term-panes.tabs .term-pane:not(.active) { display: none; }
 .term-panes.grid .term-pane { background: rgb(255 255 255 / .02); border-color: var(--line); }
 .term-panes.grid .term-pane.active { border-color: rgb(var(--accent-rgb) / .35); }
 .term-pane .xterm { height: 100%; }
 .term-panes .term-pane.popped { display: none; }
-.term-tab .kind { font-family: var(--font-figure); font-size: .68em; letter-spacing: .04em; padding: .1em .4em; border-radius: 4px; background: rgb(255 255 255 / .08); color: var(--text-dim); flex: none; }
+.term-tab .kind { font-family: var(--font-figure); font-size: .68em; letter-spacing: .04em; padding: .1em .4em; border-radius: var(--r-xs); background: rgb(255 255 255 / .08); color: var(--text-dim); flex: none; }
 .term-tab.ps .kind { background: rgb(120 160 255 / .16); color: #b9ccff; }
-.term-tab .pop { opacity: 0; width: 1.5em; height: 1.5em; border-radius: 5px; display: grid; place-items: center; font-size: .82em; flex: none; }
+.term-tab .pop { opacity: 0; width: 1.5em; height: 1.5em; border-radius: var(--r-sm); display: grid; place-items: center; font-size: .82em; flex: none; }
 .term-tab:hover .pop, .term-tab.active .pop { opacity: .55; }
 .term-tab .pop:hover { opacity: 1; background: rgb(255 255 255 / .12); }
 .term-tab.popped { opacity: .55; border-style: dashed; border-color: var(--line); }
@@ -251,13 +347,13 @@ body.layout-locked .term-hints { cursor: default; }
 .term-hints .hint.faint { opacity: .6; }
 .term-hints kbd, .term-help kbd {
   font-family: var(--font-figure); font-size: .95em; letter-spacing: .03em; color: var(--text-dim);
-  padding: .05em .4em; border-radius: 4px; border: 1px solid var(--line-strong); background: rgb(255 255 255 / .04);
+  padding: .05em .4em; border-radius: var(--r-xs); border: 1px solid var(--line-strong); background: rgb(255 255 255 / .04);
 }
 #term-help.active { background: rgb(255 255 255 / .1); color: var(--text); }
 .term-help {
   position: absolute; z-index: 6; top: calc(44px * var(--scale)); right: 8px; width: min(26em, calc(100% - 16px));
   max-height: calc(100% - 56px); overflow-y: auto; font-size: .84em; color: var(--text-dim);
-  background: rgb(18 18 20 / .97); border: 1px solid var(--line-strong); border-radius: 10px; padding: .5em .7em;
+  background: rgb(18 18 20 / .97); border: 1px solid var(--line-strong); border-radius: var(--r-card); padding: .5em .7em;
   box-shadow: 0 14px 30px -10px rgb(0 0 0 / .7);
 }
 .term-help table { border-collapse: collapse; width: 100%; }
@@ -268,17 +364,25 @@ body.layout-locked .term-hints { cursor: default; }
 .term-help .modes .bar-tab { font-size: .7em; }
 .term-drop {
   position: absolute; inset: 6px; top: calc(46px * var(--scale)); z-index: 4; display: none; place-items: center;
-  border: 2px dashed rgb(255 255 255 / .45); border-radius: 10px; background: rgb(255 255 255 / .06);
+  border: 2px dashed rgb(255 255 255 / .45); border-radius: var(--r-card); background: rgb(255 255 255 / .06);
   font-family: var(--font-label); font-size: .8em; letter-spacing: .2em; text-transform: uppercase; color: var(--text);
 }
 #w-terminal.dock-target .term-drop { display: grid; }
 #w-terminal.hints .term-drop { top: calc(68px * var(--scale)); }
 .term-toast {
   position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 5; max-width: 90%;
-  background: rgb(20 20 22 / .95); border: 1px solid var(--line-strong); border-radius: 8px; padding: .6em .9em;
+  background: rgb(20 20 22 / .95); border: 1px solid var(--line-strong); border-radius: var(--r-ctl); padding: .6em .9em;
   font-size: .86em; color: var(--text-dim); opacity: 0; pointer-events: none; transition: opacity .3s;
 }
 .term-toast.show { opacity: 1; }
+/* companion gone (restart, crash): says so over the panes instead of leaving them blank */
+.term-offline {
+  position: absolute; inset: 0; z-index: 6; display: grid; grid-auto-flow: column; place-items: center; justify-content: center; border-radius: inherit;
+  background: rgb(9 9 10 / .72); font-family: var(--font-label); font-size: .78em; letter-spacing: .2em; text-transform: uppercase; color: var(--text-dim);
+}
+.term-offline::before { content: ""; width: 8px; height: 8px; margin-right: .9em; border-radius: 50%; background: #ffd08a; animation: term-offline-blink 1.2s ease-in-out infinite; }
+@keyframes term-offline-blink { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .term-offline::before { animation: none; } }
 .term-pane .xterm-viewport { background: transparent !important; }
 
 /* ---------------------------------------------------------------- todo / notes */
@@ -306,14 +410,33 @@ body.layout-locked .term-hints { cursor: default; }
 /* the inline "add a subtask" box, one per open task at a time */
 .todo-add-row { padding: .15em .15em .35em .65em; }
 .todo-add-row .hud-input { padding: .4em .65em; font-size: .95em; }
+/* keyboard on the list (todo.js select): the selected row, its buttons shown, and the edit-in-place box */
+.todo-row:focus { outline: none; }
+.todo-item.sel > .todo-row { background: rgb(var(--accent-rgb) / .12); box-shadow: inset 2px 0 0 rgb(var(--accent-rgb) / .8); border-radius: var(--r-xs); }
+.todo-item.sel > .todo-row .todo-sub, .todo-item.sel > .todo-row .todo-del { opacity: 1; }
+.todo-row .todo-edit { flex: 1; padding: .15em .45em; margin: -.2em 0; }
+/* the list keys, named while the widget has the keyboard on the todo tab */
+.todo-keys { display: none; margin-top: .4em; font-size: .78em; color: var(--text-faint); }
+#w-todo.hud-focused .todo-keys { display: block; }
+/* issues tab: the voice-note key under the capture box (issues.js renderVoiceHint) */
+.gh-voice-hint { font-size: .8em; color: var(--text-faint); }
+/* todo widget sheet (todo-settings.js): connections, token, repo and label lists */
+.todo-conn .settings-row { align-items: flex-start; }
+.todo-conn-val { font-size: .88em; color: var(--text); word-break: break-word; }
+.todo-cfg-row { display: flex; align-items: center; gap: .6em; margin: .45em 0; }
+.todo-cfg-row .settings-text { flex: 1; min-width: 0; }
+.todo-cfg-list { display: flex; flex-wrap: wrap; gap: .4em; margin: .5em 0 .2em; }
+.todo-cfg-list li { display: inline-flex; align-items: center; gap: .3em; padding: .15em .2em .15em .65em; border: 1px solid var(--line); border-radius: var(--r-ctl); font-size: .85em; }
+.todo-cfg-del { font-size: .85em; color: var(--text-faint); }
+.todo-cfg-del:hover { color: var(--danger); }
 .notes-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(150px * var(--scale)), 1fr)); gap: .6em; overflow-y: auto; flex: 1; align-content: start; }
 /* notes in one grid row share its height: keep the tools pinned to the bottom of the taller card */
-.note { position: relative; border-radius: 9px; padding: .35em; background: var(--note, #eee); display: flex; flex-direction: column; }
+.note { position: relative; border-radius: var(--r-card); padding: .35em; background: var(--note, #eee); display: flex; flex-direction: column; }
 /* height is set by todo.js (auto-grow) between these bounds; past the max the note scrolls and the caret is kept in view */
 .note textarea { background: transparent; border: 1px solid transparent; color: #161616; min-height: calc(110px * var(--scale)); max-height: calc(320px * var(--scale)); font-size: .95em; line-height: 1.35; padding: .4em; }
 .note textarea.editing { background: rgb(255 255 255 / .3); border-color: rgb(0 0 0 / .15); }
 .note-tools { display: flex; justify-content: space-between; padding: 0 .2em; margin-top: auto; }
-.note-tools button { color: rgb(0 0 0 / .45); font-size: .8em; padding: .1em .3em; border-radius: 4px; }
+.note-tools button { color: rgb(0 0 0 / .45); font-size: .8em; padding: .1em .3em; border-radius: var(--r-xs); }
 .note-tools button:hover { color: #000; background: rgb(0 0 0 / .08); }
 
 /* ---------------------------------------------------------------- github issues tab */
@@ -324,10 +447,10 @@ body.layout-locked .term-hints { cursor: default; }
 /* dropdown built from plain elements: native <select> popups do not render inside wallpaper engine */
 .gh-repo-list {
   position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 4px); max-height: calc(190px * var(--scale)); overflow-y: auto;
-  background: rgb(18 18 20 / .97); border: 1px solid var(--line-strong); border-radius: 8px; padding: .25em;
+  background: rgb(18 18 20 / .97); border: 1px solid var(--line-strong); border-radius: var(--r-ctl); padding: .25em;
   box-shadow: 0 14px 30px -10px rgb(0 0 0 / .7);
 }
-.gh-repo-row { display: flex; align-items: center; gap: .6em; padding: .4em .6em; border-radius: 6px; cursor: pointer; font-size: .93em; }
+.gh-repo-row { display: flex; align-items: center; gap: .6em; padding: .4em .6em; border-radius: var(--r-sm); cursor: pointer; font-size: .93em; }
 .gh-repo-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gh-repo-row .tag { font-size: .78em; color: var(--text-faint); }
 .gh-repo-row:hover { background: rgb(255 255 255 / .05); }
@@ -354,19 +477,19 @@ textarea.gh-note { border-color: rgb(var(--accent-rgb) / .35); }
 #gh-submit:disabled { opacity: .4; cursor: default; }
 /* the draft card (issue #6): one bordered block for the read-only draft, the same block around
    the fields while editing, so the tab keeps its shape when ctrl+e flips between them */
-.gh-card { display: flex; flex-direction: column; gap: .5em; padding: .7em .85em; border: 1px solid var(--line-strong); border-radius: 10px; background: rgb(255 255 255 / .035); cursor: default; }
+.gh-card { display: flex; flex-direction: column; gap: .5em; padding: .7em .85em; border: 1px solid var(--line-strong); border-radius: var(--r-card); background: rgb(255 255 255 / .035); cursor: default; }
 .gh-card:not(.gh-fields):hover { border-color: rgb(var(--accent-rgb) / .3); }
 .gh-card.busy { animation: gh-pulse 1.2s ease-in-out infinite; }
 .gh-card-head { display: flex; align-items: center; gap: .5em; min-height: 1.6em; }
 .gh-card-head .repo { font-family: var(--mono); font-size: .82em; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .gh-card-head .repo:hover { color: var(--text); }
-.gh-badge { font-family: var(--font-figure); font-size: .68em; letter-spacing: .08em; text-transform: uppercase; padding: .15em .5em; border-radius: 4px; background: rgb(255 255 255 / .08); color: var(--text-dim); flex: none; }
+.gh-badge { font-family: var(--font-figure); font-size: .68em; letter-spacing: .08em; text-transform: uppercase; padding: .15em .5em; border-radius: var(--r-xs); background: rgb(255 255 255 / .08); color: var(--text-dim); flex: none; }
 .gh-badge[data-kind="bug"] { background: rgb(255 120 120 / .18); color: #ffb0b0; }
 .gh-badge[data-kind="feature"], .gh-badge[data-kind="idea"] { background: rgb(var(--accent-rgb) / .16); color: var(--text); }
 .gh-badge[data-kind="docs"], .gh-badge[data-kind="research"], .gh-badge[data-kind="question"] { background: rgb(120 160 255 / .16); color: #b9ccff; }
 .gh-badge[data-priority="P0"], .gh-badge[data-priority="P1"] { background: rgb(255 120 120 / .18); color: #ffb0b0; }
 .gh-badge[data-priority="P3"] { color: var(--text-faint); }
-.gh-card-btn { font-size: .78em; color: var(--text-dim); padding: .2em .6em; border-radius: 6px; border: 1px solid var(--line); transition: background .15s, color .15s; }
+.gh-card-btn { font-size: .78em; color: var(--text-dim); padding: .2em .6em; border-radius: var(--r-sm); border: 1px solid var(--line); transition: background .15s, color .15s; }
 .gh-card-btn:hover { color: var(--text); background: rgb(255 255 255 / .08); }
 .gh-card-title { font-weight: 600; color: var(--text); word-break: break-word; line-height: 1.35; cursor: text; }
 .gh-card-title.faint { color: var(--text-faint); font-weight: 400; font-style: italic; }
@@ -384,7 +507,7 @@ textarea.gh-note { border-color: rgb(var(--accent-rgb) / .35); }
 .gh-card-body ol { list-style: decimal; }
 .gh-card-body li { margin: .15em 0; }
 .gh-card-body strong { color: var(--text); font-weight: 600; }
-.gh-card-body code, .gh-card-body pre { font-family: var(--mono); font-size: .92em; background: rgb(255 255 255 / .06); border-radius: 4px; }
+.gh-card-body code, .gh-card-body pre { font-family: var(--mono); font-size: .92em; background: rgb(255 255 255 / .06); border-radius: var(--r-xs); }
 .gh-card-body code { padding: .05em .35em; }
 .gh-card-body pre { margin: 0 0 .5em; padding: .5em .7em; overflow-x: auto; white-space: pre; }
 .gh-card-foot { display: flex; align-items: center; gap: .6em; font-size: .76em; color: var(--text-faint); }
@@ -396,7 +519,7 @@ textarea.gh-note { border-color: rgb(var(--accent-rgb) / .35); }
 .gh-recent { flex: none; display: flex; flex-direction: column; gap: .4em; padding-top: .3em; }
 .gh-recent:empty { display: none; }
 .gh-recent::before { content: "Recently filed"; font-family: var(--font-label); font-size: .62em; letter-spacing: .18em; text-transform: uppercase; color: var(--text-faint); padding: .2em 0; }
-.gh-recent-card { display: flex; flex-wrap: wrap; align-items: center; gap: .3em .6em; padding: .45em .7em; font-size: .88em; cursor: pointer; color: var(--text-dim); border: 1px solid var(--line); border-radius: 8px; background: rgb(255 255 255 / .025); transition: border-color .15s, color .15s, background .15s; }
+.gh-recent-card { display: flex; flex-wrap: wrap; align-items: center; gap: .3em .6em; padding: .45em .7em; font-size: .88em; cursor: pointer; color: var(--text-dim); border: 1px solid var(--line); border-radius: var(--r-ctl); background: rgb(255 255 255 / .025); transition: border-color .15s, color .15s, background .15s; }
 .gh-recent-card:hover { color: var(--text); border-color: rgb(var(--accent-rgb) / .3); background: rgb(255 255 255 / .05); }
 .gh-recent-card .ref { font-family: var(--mono); font-size: .92em; color: var(--text-faint); white-space: nowrap; }
 .gh-recent-card .name { flex: 1 1 10em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -409,7 +532,7 @@ textarea.gh-note { border-color: rgb(var(--accent-rgb) / .35); }
 .notif { display: flex; gap: .75em; padding: .65em .1em; border-bottom: 1px solid rgb(255 255 255 / .045); }
 .notif:last-child { border-bottom: 0; }
 /* rows open their app on click / enter */
-.notif { cursor: pointer; border-radius: 7px; transition: background .15s; }
+.notif { cursor: pointer; border-radius: var(--r-ctl); transition: background .15s; }
 .notif:hover { background: rgb(255 255 255 / .04); }
 .notif.sel { background: rgb(var(--accent-rgb) / .1); box-shadow: inset 2px 0 0 rgb(var(--accent-rgb) / .6); }
 .notif.opening { opacity: .55; }
@@ -425,6 +548,23 @@ textarea.gh-note { border-color: rgb(var(--accent-rgb) / .35); }
 .notif-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .notif-body { color: var(--text-dim); font-size: .92em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
 
+/* ---------------------------------------------------------------- widget status */
+/* a small uppercase status line at the right of a widget bar (wallpaper widget) */
+.win-status { font-family: var(--font-label); font-size: .66em; letter-spacing: .16em; text-transform: uppercase; color: var(--text-faint); }
+
+/* ---------------------------------------------------------------- wallpaper (wallpaper-widget.js) */
+/* the background folder's controller: the file on screen, then previous / pause / next and the
+   marks. out of sight while no folder is set (.idle), like now playing while nothing plays */
+#w-wallpaper.idle { display: none; }
+.wp-body { display: flex; flex-direction: column; justify-content: center; gap: .45em; padding: .5em .8em .55em; }
+.wp-name { min-width: 0; font-size: .92em; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wp-name.error { color: var(--danger); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: .82em; }
+.wp-controls { display: flex; align-items: center; gap: .15em; }
+.wp-controls .bar-btn svg { width: 1.25em; height: 1.25em; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.wp-controls .bar-btn:disabled { opacity: .35; cursor: default; background: none; }
+.wp-controls [aria-pressed="true"] { color: var(--text); background: rgb(var(--accent-rgb) / .14); }
+.wp-controls [data-wp="fav"][aria-pressed="true"] svg { fill: currentColor; }
+
 /* ---------------------------------------------------------------- media */
 #w-media { overflow: hidden; }
 .media-bg {
@@ -435,10 +575,12 @@ textarea.gh-note { border-color: rgb(var(--accent-rgb) / .35); }
 .media-body { display: flex; flex-direction: column; justify-content: center; gap: .7em; padding-top: .7em; }
 .media-row { display: flex; gap: 1em; align-items: center; min-height: 0; }
 .media-art {
-  width: calc(76px * var(--scale)); height: calc(76px * var(--scale)); flex: none; border-radius: 8px; object-fit: cover;
+  width: calc(76px * var(--scale)); height: calc(76px * var(--scale)); flex: none; border-radius: var(--r-ctl); object-fit: cover;
   background: rgb(255 255 255 / .05) center / 40% no-repeat; box-shadow: 0 8px 20px rgb(0 0 0 / .45);
 }
 .media-art:not([src]) { background-image: radial-gradient(circle, rgb(255 255 255 / .22) 0 18%, transparent 19%); }
+/* the sheet's "show artwork" off: no cover and no blurred backdrop */
+#w-media.no-art .media-art, #w-media.no-art .media-bg { display: none; }
 .media-meta { min-width: 0; flex: 1; display: flex; flex-direction: column; }
 .media-title { font-size: 1.08em; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .media-artist { color: var(--text-dim); font-size: .92em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: .1em; }
@@ -488,11 +630,11 @@ textarea.gh-note { border-color: rgb(var(--accent-rgb) / .35); }
 /* ---------------------------------------------------------------- dock */
 #dock {
   position: fixed; z-index: 1000; right: 50%; transform: translateX(50%); bottom: 0; display: flex; gap: .3em;
-  padding: .35em .45em; border-radius: 10px 10px 0 0; background: rgb(12 12 13 / .8); border: 1px solid var(--line); border-bottom: 0;
+  padding: .35em .45em; border-radius: var(--r-card) var(--r-card) 0 0; background: rgb(12 12 13 / .8); border: 1px solid var(--line); border-bottom: 0;
   backdrop-filter: blur(16px); opacity: 0; translate: 0 70%; transition: opacity .25s, translate .25s var(--ease);
 }
 #dock:hover { opacity: 1; translate: 0 0; }
-#dock button { font-family: var(--font-label); font-size: .64em; letter-spacing: .16em; text-transform: uppercase; color: var(--text-dim); padding: .7em 1em; border-radius: 7px; }
+#dock button { font-family: var(--font-label); font-size: .64em; letter-spacing: .16em; text-transform: uppercase; color: var(--text-dim); padding: .7em 1em; border-radius: var(--r-ctl); }
 #dock button:hover { background: rgb(255 255 255 / .08); color: var(--text); }
 
 /* ---------------------------------------------------------------- status */
@@ -521,19 +663,32 @@ textarea.gh-note { border-color: rgb(var(--accent-rgb) / .35); }
 .settings-range { flex: 1; accent-color: var(--accent); cursor: pointer; min-width: 6em; }
 .settings-readout { flex: 0 0 3.2em; text-align: right; font-family: var(--font-figure); font-size: .9em; color: var(--text-dim); }
 .settings-text {
-  flex: 1; font: inherit; font-size: .9em; color: var(--text); background: rgb(255 255 255 / .04); border: 1px solid var(--line); border-radius: 8px; padding: .45em .7em; outline: none;
+  flex: 1; font: inherit; font-size: .9em; color: var(--text); background: rgb(255 255 255 / .04); border: 1px solid var(--line); border-radius: var(--r-ctl); padding: .45em .7em; outline: none;
 }
 /* combo: one button per option (a <select> crashes wallpaper engine's renderer, see settings.js) */
-.settings-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.settings-seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-ctl); overflow: hidden; }
 .settings-seg-btn { border-radius: 0; font-size: .8em; padding: .35em .7em; }
 .settings-seg-btn + .settings-seg-btn { border-left: 1px solid var(--line); }
 .settings-seg-btn.active { background: rgb(var(--accent-rgb) / .18); color: var(--text); }
-.settings-color { width: 2.6em; height: 1.8em; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; cursor: pointer; }
+.settings-color { width: 2.6em; height: 1.8em; padding: 0; border: 1px solid var(--line); border-radius: var(--r-sm); background: none; cursor: pointer; }
 .settings-color::-webkit-color-swatch-wrapper { padding: 2px; }
-.settings-color::-webkit-color-swatch { border: 0; border-radius: 4px; }
+.settings-color::-webkit-color-swatch { border: 0; border-radius: var(--r-xs); }
 .settings-test { font-size: .8em; }
-.settings-hint { margin: .3em 0 .5em 15.8em; font-size: .82em; line-height: 1.45; color: #ffd08a; }
+.settings-hint { margin: .3em 0 .5em 14.6em; font-size: .82em; line-height: 1.45; color: #ffd08a; }
 .settings-hint b { font-weight: 600; }
+/* recent paths under a path box (settings.js renderRecent): one-click choices, aligned with the controls */
+.settings-recent { display: flex; flex-wrap: wrap; align-items: center; gap: .35em; margin: -.1em 0 .45em 14.6em; /* the label column (15em at .92em) plus the row gap */ padding-bottom: .4em; border-bottom: 1px solid rgb(255 255 255 / .03); }
+.settings-recent-label { font-family: var(--font-label); font-size: .64em; letter-spacing: .18em; text-transform: uppercase; color: var(--text-faint); margin-right: .4em; }
+.settings-recent-btn { height: auto; font-size: .78em; padding: .3em .7em; border: 1px solid var(--line); border-radius: var(--r-ctl); max-width: 22em; overflow: hidden; text-overflow: ellipsis; }
+.settings-recent-btn.active { color: var(--text); border-color: rgb(var(--accent-rgb) / .4); background: rgb(var(--accent-rgb) / .1); }
+/* a row a background folder overrides (settings.js folderOverrides): greyed, its controls off */
+.settings-row.inactive { opacity: .4; }
+.settings-row.inactive .settings-switch-wrap, .settings-row.inactive input { cursor: default; }
+/* why a path box does not work (the companion's own words), right under the box */
+.settings-error { margin: -.1em 0 .45em 14.6em; font-size: .82em; line-height: 1.45; color: var(--danger); }
+.sheet-body .settings-error { margin-left: 11.9em; }
+/* a row followed by its recent strip shares the strip's divider */
+.settings-row:has(+ .settings-recent:not(.hidden)) { border-bottom: 0; }
 /* bool: a switch, so it reads at a glance and is a mouse-only control (we sends no keys) */
 .settings-switch-wrap { position: relative; display: inline-block; width: 2.6em; height: 1.4em; cursor: pointer; }
 .settings-switch { position: absolute; opacity: 0; width: 0; height: 0; }
@@ -555,3 +710,118 @@ html.still #hud, html.still #dock, html.still #status, html.still .settings { di
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-thumb { background: rgb(255 255 255 / .14); border-radius: 3px; }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* ---------------------------------------------------------------- widget foundation (widgets.js, toast.js) */
+/* minimized: like the collapsed notifications panel, the window keeps its rect (so restoring puts
+   it back) but draws only its round icon button (.hud-icon) in the top-right corner */
+.win.minimized, .win.minimized.dragging, .win.minimized.hud-focused, .win.minimized.frameless:hover {
+  background: transparent; border-color: transparent; box-shadow: none; backdrop-filter: none; pointer-events: none;
+}
+.win.minimized > :not(.win-min-icon) { display: none !important; }
+.win-min-icon { position: absolute; top: 0; right: 0; z-index: 2; pointer-events: auto; }
+.win:not(.minimized) > .win-min-icon { display: none; }
+body.layout-locked .win-min-icon { cursor: pointer; }
+
+/* the minimize control: a bar button in framed windows; a small round button shown on hover in
+   windows without a bar (the clock) or whose style hides it (now playing as an overlay) */
+.win-min-float {
+  position: absolute; top: 6px; right: 6px; z-index: 3; display: none; place-items: center;
+  width: calc(22px * var(--scale)); height: calc(22px * var(--scale)); border-radius: 50%;
+  font-size: .9em; line-height: 1; color: var(--text-dim); background: var(--glass); border: 1px solid var(--line);
+  opacity: 0; transition: opacity .15s, color .15s;
+}
+.win.frameless > .win-min-float, .win.overlay > .win-min-float { display: grid; }
+.win.icon-widget > .win-min-float { display: none; }
+.win:hover > .win-min-float, .win-min-float:focus-visible { opacity: 1; }
+.win-min-float:hover { color: var(--text); border-color: var(--line-strong); }
+
+/* the widget menu: a small glass list at the pointer (or the widget's corner from the keyboard) */
+.hud-menu {
+  position: fixed; z-index: 1050; min-width: 13.5em; padding: .3em; outline: none;
+  background: rgb(14 14 16 / .94); border: 1px solid var(--line-strong); border-radius: var(--r-card);
+  backdrop-filter: var(--glass-filter); box-shadow: 0 1px 0 var(--glass-hi) inset, 0 18px 40px -12px rgb(0 0 0 / .7);
+}
+.hud-menu-title {
+  display: flex; align-items: center; gap: .55em; padding: .45em .7em .5em; margin-bottom: .2em; border-bottom: 1px solid var(--line);
+  font-family: var(--font-label); font-size: .66em; letter-spacing: .18em; text-transform: uppercase; color: var(--text-faint);
+}
+.hud-menu-title svg { width: 1.5em; height: 1.5em; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.hud-menu-item {
+  display: block; width: 100%; text-align: left; padding: .5em .75em; border-radius: var(--r-sm);
+  font-size: .9em; color: var(--text-dim); outline: none;
+}
+.hud-menu-item:hover, .hud-menu-item.sel, .hud-menu-item:focus-visible { background: rgb(255 255 255 / .08); color: var(--text); }
+.hud-menu-item.sel { box-shadow: inset 2px 0 0 rgb(var(--accent-rgb) / .6); }
+.hud-menu-item:disabled { opacity: .4; cursor: default; background: none; }
+.hud-menu-sep { height: 1px; margin: .3em .4em; background: var(--line); }
+
+/* the per-widget settings sheet: the global panel's frame, narrower, status line first */
+.widget-sheet { z-index: 950; background: rgb(0 0 0 / .25); }
+.widget-sheet .settings-win { width: min(34em, calc(100vw - 48px)); }
+.widget-sheet .win-bar { gap: .6em; padding-left: .6em; }
+.sheet-icon { width: calc(26px * var(--scale)); height: calc(26px * var(--scale)); box-shadow: none; }
+.sheet-body .settings-label { flex-basis: 12em; }
+/* the sheet is narrower than the global panel: a long option row wraps instead of running out */
+.sheet-body .settings-seg { flex-wrap: wrap; max-width: 100%; }
+.sheet-status {
+  display: flex; align-items: center; gap: .6em; margin: .7em 0 .5em; padding: .55em .8em;
+  border: 1px solid var(--line); border-radius: var(--r-ctl); background: rgb(255 255 255 / .03); font-size: .88em; color: var(--text-dim);
+}
+.sheet-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); }
+.sheet-status[data-state="ok"] .sheet-dot { background: #8fd19e; box-shadow: 0 0 0 3px rgb(143 209 158 / .15); }
+.sheet-status[data-state="warn"] .sheet-dot { background: #ffd08a; box-shadow: 0 0 0 3px rgb(255 208 138 / .15); }
+.sheet-status[data-state="warn"] { color: #ffe2b5; }
+.sheet-custom:empty { display: none; }
+.sheet-custom { margin-top: .8em; }
+.settings-sheet-btn { font-size: .78em; margin-left: auto; }
+
+/* calendar sheet: one card per calendar (calendar.js, issue #13); its color runs down the left edge */
+.cal-src-list { display: flex; flex-direction: column; gap: .5em; margin-top: .5em; }
+.cal-src {
+  display: flex; flex-direction: column; gap: .45em; padding: .55em .65em;
+  border: 1px solid var(--line); border-left: 3px solid var(--cal-color, var(--line)); border-radius: var(--r-ctl); background: rgb(255 255 255 / .02);
+}
+.cal-src.draft { border-style: dashed; border-left-style: solid; }
+.cal-src-top, .cal-src-addr { display: flex; align-items: center; gap: .55em; min-width: 0; }
+.cal-src-name, .cal-src-url { flex: 1; min-width: 0; padding: .35em .6em; }
+.cal-src-label { font-family: var(--font-label); font-size: .62em; letter-spacing: .18em; text-transform: uppercase; color: var(--text-faint); }
+.cal-src-set, .cal-src-unset { font-size: .76em; padding: .08em .6em; border-radius: 999px; }
+.cal-src-set { color: #8fd19e; background: rgb(143 209 158 / .1); border: 1px solid rgb(143 209 158 / .3); }
+.cal-src-unset { color: #ffd08a; background: rgb(255 208 138 / .1); border: 1px solid rgb(255 208 138 / .3); }
+.cal-src-replace, .cal-src-save, .cal-src-cancel, .cal-src-test { border: 1px solid var(--line); }
+.cal-src-save { color: var(--text); border-color: rgb(var(--accent-rgb) / .4); }
+.cal-src-test:disabled { opacity: .55; cursor: progress; }
+.cal-src-remove { flex: none; }
+.cal-add-row { margin-top: .6em; }
+.cal-add { border: 1px dashed var(--line-strong); }
+.cal-add:disabled { opacity: .45; cursor: default; }
+.cal-help { margin-top: 1em; line-height: 1.45; }
+.cal-help p { margin: .3em 0; }
+.cal-help ul { margin: .3em 0 .5em; padding-left: 1.2em; }
+.cal-help li { margin: .2em 0; }
+.cal-help b { color: var(--text); font-weight: 600; }
+
+/* toasts: one area, bottom centre over the dock's spot; newest at the bottom */
+.toasts {
+  position: fixed; z-index: 1100; left: 50%; bottom: calc(56px * var(--scale)); translate: -50% 0;
+  display: flex; flex-direction: column; align-items: center; gap: .5em; pointer-events: none; outline: none;
+}
+.toasts:empty { display: none; }
+.toast {
+  pointer-events: auto; display: flex; align-items: center; gap: .6em; max-width: min(36em, calc(100vw - 48px));
+  padding: .55em .55em .55em 1em; border-radius: var(--r-card); border: 1px solid var(--line-strong);
+  background: rgb(14 14 16 / .94); backdrop-filter: var(--glass-filter); box-shadow: 0 18px 40px -14px rgb(0 0 0 / .7);
+  animation: toast-in .22s var(--ease);
+}
+.toast-main { min-width: 0; }
+.toast-text { font-size: .9em; color: var(--text); }
+.toast-reason { font-size: .8em; color: var(--text-dim); margin-top: .1em; }
+.toast[data-kind="error"] { border-color: rgb(255 138 138 / .4); }
+.toast[data-kind="error"] .toast-text { color: #ffd9d9; }
+.toast-undo { color: var(--text); border: 1px solid var(--line-strong); }
+.toast-close { color: var(--text-faint); }
+.toasts.hud-focused .toast:last-child { border-color: rgb(var(--accent-rgb) / .5); }
+@keyframes toast-in { from { opacity: 0; translate: 0 8px; } }
+@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
+
+html.still .hud-layer { display: none !important; }

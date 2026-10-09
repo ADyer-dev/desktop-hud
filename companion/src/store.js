@@ -7,7 +7,8 @@ const FILE = path.join(DATA_DIR, 'store.json');
 // still open on github; issues.js drops closed ones and shows the newest three)
 // ui: view state a wallpaper reload would otherwise reset (active tabs, terminal layout)
 // settings: the hud's own settings panel, property key -> value, overriding wallpaper engine's panel
-const EMPTY = { todos: [], notes: [], notifClearedAt: 0, layout: {}, github: {}, ui: {}, settings: {} };
+// wallpaper: the wallpaper widget's favourites and hidden pictures (file name -> true) and its paused flag
+const EMPTY = { todos: [], notes: [], notifClearedAt: 0, layout: {}, github: {}, ui: {}, settings: {}, wallpaper: {} };
 
 // Todos, sticky notes and small UI state. Kept here rather than in the
 // wallpaper's localStorage so it survives WE cache resets and is a plain,

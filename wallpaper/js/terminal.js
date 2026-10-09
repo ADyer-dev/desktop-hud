@@ -89,18 +89,92 @@ HUD.terminal = (function () {
   // 'x10' and 'vt200' (?9 / ?1000) report presses and releases only
   const TRACKS_DRAG = new Set(['drag', 'any']);
 
+  // ---------------------------------------------------------------- settings
+  // the sheet's settings that reach every live xterm (optionsFor); font size and hints are
+  // wallpaper engine properties and stay in settings.js SCHEMA, the rest are hud-only
+  const LIVE_KEYS = ['terminal_font_size', 'terminal_font_family', 'terminal_cursor', 'terminal_scrollback'];
+  const SHELLS = { bash: 'Git Bash', powershell: 'PowerShell' };
+
+  /**
+   * Builds the xterm options the sheet controls from the effective props.
+   *
+   * @param {Record<string, unknown>} p - the effective props (HUD.props)
+   * @returns {{fontFamily: string, fontSize: number, cursorStyle: 'block'|'bar'|'underline', scrollback: number}} the options
+   * @example
+   * optionsFor({ terminal_font_family: 'Consolas', terminal_font_size: 14, terminal_cursor: 'bar', terminal_scrollback: 5000 });
+   */
+  function optionsFor(p) {
+    const mono = getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'monospace';
+    const family = String(p.terminal_font_family || 'default');
+    const cursor = ['block', 'bar', 'underline'].includes(String(p.terminal_cursor)) ? /** @type {'block'|'bar'|'underline'} */ (p.terminal_cursor) : 'block';
+    return {
+      fontFamily: family === 'default' ? mono : `"${family.replace(/"/g, '')}", ${mono}`,
+      fontSize: Number(p.terminal_font_size) || 15,
+      cursorStyle: cursor,
+      scrollback: Math.max(1000, Math.min(50000, Math.round(Number(p.terminal_scrollback) || 10000))),
+    };
+  }
+
+  /**
+   * Reads one option of the active session's xterm (the sheet and the tests check what applied).
+   *
+   * @param {string} key - an xterm option name, e.g. 'cursorStyle'
+   * @returns {unknown} its value; null without an active session
+   * @example
+   * HUD.terminal.option('fontSize'); // 15
+   */
+  function option(key) {
+    const s = active();
+    return s ? s.term.options[key] : null;
+  }
+
+  /**
+   * Describes the terminals for the sheet's status line: sessions by shell and the default shell.
+   *
+   * @returns {{state: 'ok'|'off', text: string}} off while the companion is offline
+   */
+  function status() {
+    if (!HUD.isConnected()) return { state: 'off', text: 'Companion offline: reconnecting. Shells keep running in the companion.' };
+    const all = [...sessions.values()];
+    const ps = all.filter(/** @param {{profile?: string}} s - one session @returns {boolean} true for powershell */ (s) => s.profile === 'powershell').length;
+    const kinds = [all.length - ps ? `${all.length - ps} bash` : '', ps ? `${ps} PowerShell` : ''].filter(Boolean).join(', ');
+    const shell = SHELLS[HUD.props.terminal_shell] || SHELLS.bash;
+    return { state: 'ok', text: `${all.length} session${all.length === 1 ? '' : 's'}${kinds ? ` (${kinds})` : ''}; new tabs open ${shell}` };
+  }
+
+  HUD.widgets.register('terminal', {
+    title: 'Terminal',
+    settings: [
+      { key: 'terminal_shell', text: 'Default shell for new tabs', type: 'combo', value: 'bash', options: [
+        { label: 'Git Bash', value: 'bash' }, { label: 'PowerShell', value: 'powershell' }] },
+      { key: 'terminal_font_family', text: 'Font', type: 'combo', value: 'default', options: [
+        { label: 'HUD mono', value: 'default' }, { label: 'Cascadia Mono', value: 'Cascadia Mono' }, { label: 'Consolas', value: 'Consolas' }] },
+      'terminal_font_size',
+      { key: 'terminal_cursor', text: 'Cursor', type: 'combo', value: 'block', options: [
+        { label: 'Block', value: 'block' }, { label: 'Bar', value: 'bar' }, { label: 'Underline', value: 'underline' }] },
+      { key: 'terminal_scrollback', text: 'Scrollback (lines)', type: 'slider', min: 1000, max: 50000, value: 10000 },
+      'terminal_hints',
+    ],
+    status,
+  });
+
   // ---------------------------------------------------------------- sessions
+  /**
+   * Opens an xterm for one companion session, in its own pane.
+   *
+   * @param {string} id - the companion's session id
+   * @param {string} title - the session's title
+   * @returns {{id: string, term: object, fit: object, pane: HTMLElement, title: string}} the session record
+   */
   function createSession(id, title) {
     const pane = h('div', { class: 'term-pane', 'data-id': id });
     $('#term-panes').append(pane);
     const term = new Terminal({
-      fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--mono'),
-      fontSize: Number(HUD.props.terminal_font_size) || 15,
+      ...optionsFor(HUD.props),
       lineHeight: 1.18,
       cursorBlink: true,
       cursorInactiveStyle: 'outline',
       allowTransparency: true,
-      scrollback: 10000,
       theme: THEME,
     });
     const fit = new FitAddon.FitAddon();
@@ -181,7 +255,13 @@ HUD.terminal = (function () {
     if (!list.length && HUD.isConnected()) newTerminal();
   }
 
-  async function newTerminal(profile) {
+  /**
+   * Asks the companion for a new shell and shows it.
+   *
+   * @param {string} [profile] - 'bash' or 'powershell'; the sheet's default shell when left out
+   * @returns {Promise<void>} settles once the companion answered or the request timed out
+   */
+  async function newTerminal(profile = String(HUD.props.terminal_shell || 'bash')) {
     if (creating) return;
     creating = true;
     const s = active();
@@ -461,6 +541,11 @@ HUD.terminal = (function () {
   }
 
   // ---------------------------------------------------------------- wiring
+  /**
+   * Wires the bar buttons, keys, companion messages, the offline overlay and the sheet settings.
+   *
+   * @returns {void}
+   */
   function start() {
     for (const b of document.querySelectorAll('#w-terminal [data-new]')) b.addEventListener('click', () => newTerminal(b.dataset.new));
     $('#term-layout').addEventListener('click', toggleLayout);
@@ -503,7 +588,24 @@ HUD.terminal = (function () {
       if (m.id === activeId) scheduleHints();
     });
     HUD.on('term.exit', (m) => { removeSession(m.id); render(); });
-    HUD.on('disconnected', () => { for (const id of [...sessions.keys()]) removeSession(id); render(); });
+    // companion gone: the panes empty (the shells live on in the companion and come back with
+    // their scrollback), so an overlay says what is happening instead of a blank widget
+    const offline = h('div', { class: 'term-offline', id: 'term-offline', role: 'status' }, 'Connecting to the companion…');
+    $('#w-terminal').append(offline);
+    /**
+     * Shows or hides the overlay over the panes.
+     *
+     * @param {string} text - what it says; '' hides it
+     * @returns {void}
+     */
+    const setOffline = (text) => { offline.textContent = text; offline.classList.toggle('hidden', !text); };
+    if (HUD.isConnected()) setOffline('');
+    HUD.on('connected', /** @returns {void} */ () => setOffline(''));
+    HUD.on('disconnected', /** @returns {void} */ () => {
+      for (const id of [...sessions.keys()]) removeSession(id);
+      render();
+      setOffline('Companion disconnected. Reconnecting…');
+    });
     // Docking: a terminal window is being dragged somewhere / was dropped on us.
     HUD.on('term.dragging', (m) => $('#w-terminal').classList.toggle('dock-target', !!m.on));
     HUD.on('term.focus', (m) => {
@@ -515,9 +617,10 @@ HUD.terminal = (function () {
     setInterval(() => reportRect(false), 1000); // cheap; catches drags, resizes and visibility changes
 
     new ResizeObserver(() => fitAll()).observe($('#term-panes'));
-    HUD.onProps((p, changed) => {
-      if (changed.includes('terminal_font_size')) {
-        for (const s of sessions.values()) s.term.options.fontSize = Number(p.terminal_font_size);
+    HUD.onProps(/** @param {Record<string, unknown>} p - the props @param {string[]} changed - keys that moved @returns {void} */ (p, changed) => {
+      if (changed.some(/** @param {string} k - a key @returns {boolean} true for a setting live xterms take */ (k) => LIVE_KEYS.includes(k))) {
+        const o = optionsFor(p);
+        for (const s of sessions.values()) Object.assign(s.term.options, o);
         requestAnimationFrame(fitAll);
       }
       if (changed.includes('terminal_hints')) { renderHints(); if (helpOpen()) renderHelp(); }
@@ -525,5 +628,5 @@ HUD.terminal = (function () {
     render();
   }
 
-  return { start, fitAll };
+  return { start, fitAll, option, optionsFor };
 })();
