@@ -48,7 +48,7 @@ const llm = new Llm({
   enabled: true, server: opt('--server', process.env.HUD_LLAMA_SERVER || path.join(ROOT, 'runtime', 'llama', 'llama-server.exe')),
   model: path.resolve(model), port: 17870, sleepSeconds: 0, gpuLayers: Number(opt('--gpu-layers', '99')), contextTokens: Number(opt('--ctx', String(DEFAULTS.llm.contextTokens))),
   cpuMoeLayers: Number(opt('--cpu-moe', '0')), // moe models bigger than vram, see config.js
-  sampling,
+  sampling, yield: { ...DEFAULTS.llm.yield, gpuBusyPct: 0 }, // the shipped priority flags; never refuse our own bench
 }, (msg) => fs.appendFileSync(path.join(OUT, `server-${TAG}.log`), msg + '\n'));
 console.log(`[${TAG}] sampling ${JSON.stringify(sampling)}`);
 

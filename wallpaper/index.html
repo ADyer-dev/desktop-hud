@@ -12,17 +12,22 @@
     <div id="bg-layers"></div>
     <img id="bg-image" alt="">
     <video id="bg-video" autoplay muted loop playsinline></video>
+    <!-- background folder shuffle (backgrounds.js): the front image shows, the back one holds the next -->
+    <div id="bg-shuffle">
+      <img class="bg-shuffle-img" alt="">
+      <img class="bg-shuffle-img" alt="">
+    </div>
     <div id="bg-dim"></div>
   </div>
 
   <main id="hud">
     <!-- Clock: frameless hero, like the original scene's day name -->
-    <section class="win frameless" data-win="clock" id="w-clock" data-minw="280" data-minh="90">
+    <section class="win frameless hero-clock" data-win="clock" id="w-clock" data-minw="280" data-minh="90">
       <div class="hero-day" id="clock-day"></div>
       <div class="hero-meta">
-        <span id="clock-date"></span>
+        <span class="hero-date" id="clock-date"></span>
         <span class="hero-sep"></span>
-        <span id="clock-time"></span>
+        <span class="hero-time" id="clock-time"></span>
       </div>
     </section>
 
@@ -42,7 +47,7 @@
       <div class="term-toast" id="term-toast"></div>
     </section>
 
-    <section class="win" data-win="calendar" id="w-calendar" data-minw="260" data-minh="240">
+    <section class="win" data-win="calendar" id="w-calendar" data-minw="260" data-minh="280">
       <header class="win-bar">
         <span class="win-title" id="cal-title"></span>
         <span class="spacer"></span>
@@ -87,13 +92,14 @@
         <!-- a one-row textarea (not an input) so long tasks wrap and the box grows; enter still adds -->
         <textarea id="todo-input" class="hud-input autogrow todo-add" rows="1" data-single placeholder="Add a task…" autocomplete="off" spellcheck="false"></textarea>
         <ul class="todo-list" id="todo-list"></ul>
+        <div class="todo-keys" id="todo-keys">&darr; picks a task: Space checks, F2 edits, Del deletes, + adds a subtask</div>
       </div>
       <div class="win-body tab-body hidden" data-body="notes">
         <div class="notes-grid" id="notes-grid"></div>
       </div>
       <!-- data-wheel: the wheel scrolls the tab from anywhere over the widget (windows.js) -->
       <div class="win-body tab-body hidden" data-body="issues" data-wheel>
-        <div class="gh-setup empty hidden" id="gh-setup">No GitHub token yet. Add <code>"github": { "token": "…" }</code> (fine-grained PAT with access to your repos, Issues: read and write) to <code>companion/config.json</code> and restart the companion.</div>
+        <div class="gh-setup empty hidden" id="gh-setup">No GitHub token yet. Right-click this widget, choose Settings&hellip; and paste one under Replace token (a fine-grained token with access to your repos, Issues: read and write).</div>
         <div class="gh-form" id="gh-form">
           <!-- capture box: one sentence in, the local model fills the form below (hidden while the model is off) -->
           <div class="gh-capture hidden" id="gh-capture">
@@ -116,6 +122,7 @@
             <textarea id="gh-body" class="hud-input gh-body" placeholder="Description (markdown)" spellcheck="false"></textarea>
             <div class="gh-card-foot">Ctrl+Enter files<span class="spacer"></span><button type="button" class="gh-card-btn no-drag hidden" id="gh-done" title="Back to the card (Ctrl+E)">Done</button></div>
           </div>
+          <div class="gh-voice-hint hidden" id="gh-voice-hint"></div>
           <div class="gh-status" id="gh-status"></div>
         </div>
         <ul class="gh-recent" id="gh-recent"></ul>
@@ -150,9 +157,30 @@
       </div>
     </section>
 
+    <!-- wallpaper: the background folder's controller (wallpaper-widget.js fills it); the
+         buttons carry data-wp and their glyphs come from the script -->
+    <section class="win" data-win="wallpaper" id="w-wallpaper" data-minw="200" data-minh="100">
+      <header class="win-bar">
+        <span class="win-title">Wallpaper</span><span class="count" id="wp-count"></span>
+        <span class="spacer"></span>
+        <span class="win-status" id="wp-status"></span>
+      </header>
+      <div class="win-body wp-body">
+        <div class="wp-name" id="wp-name"></div>
+        <div class="wp-controls">
+          <button class="bar-btn icon" data-wp="prev" title="Previous picture" aria-label="Previous picture"></button>
+          <button class="bar-btn icon" data-wp="pause" title="Pause shuffle" aria-label="Pause shuffle" aria-pressed="false"></button>
+          <button class="bar-btn icon" data-wp="next" title="Next picture (Ctrl+Alt+Right)" aria-label="Next picture"></button>
+          <span class="spacer"></span>
+          <button class="bar-btn icon" data-wp="fav" title="Favourite: shown more often" aria-label="Favourite" aria-pressed="false"></button>
+          <button class="bar-btn icon" data-wp="hide" title="Hide from the rotation" aria-label="Hide from the rotation"></button>
+        </div>
+      </div>
+    </section>
+
     <!-- settings cog: a small muted icon widget, movable like the others, that toggles the settings
          panel (settings.js). drawn inline so it needs no asset; .icon-widget is the shared style -->
-    <section class="win frameless icon-widget" data-win="settings" id="w-settings" data-minw="0" data-minh="0" title="Settings">
+    <section class="win frameless icon-widget" data-win="settings" id="w-settings" data-minw="34" data-minh="34" title="Settings">
       <svg class="icon-widget-glyph" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M19.57 10.12L22.4 10.52L22.4 13.48L19.57 13.88L18.68 16.02L20.4 18.3L18.3 20.4L16.02 18.68L13.88 19.57L13.48 22.4L10.52 22.4L10.12 19.57L7.98 18.68L5.7 20.4L3.6 18.3L5.32 16.02L4.43 13.88L1.6 13.48L1.6 10.52L4.43 10.12L5.32 7.98L3.6 5.7L5.7 3.6L7.98 5.32L10.12 4.43L10.52 1.6L13.48 1.6L13.88 4.43L16.02 5.32L18.3 3.6L20.4 5.7L18.68 7.98Z M15.2 12a3.2 3.2 0 1 0-6.4 0a3.2 3.2 0 1 0 6.4 0Z"/></svg>
     </section>
   </main>
@@ -170,17 +198,30 @@
   <script src="vendor/addon-web-links.js"></script>
   <!-- config.js is generated by install.ps1 (holds the companion token). -->
   <script src="config.js"></script>
+  <!-- host-detect.js names the host (desktop / we / browser) for core.js -->
+  <script src="js/host-detect.js"></script>
   <script src="js/core.js"></script>
   <script src="js/input.js"></script>
+  <script src="js/desktop-host.js"></script>
+  <!-- backgrounds.js: the folder shuffle; settings.js and scene.js read its themeOn -->
+  <script src="js/backgrounds.js"></script>
   <!-- settings.js owns the property schema and must load before any widget reads HUD.props -->
   <script src="js/settings.js"></script>
   <script src="js/scene.js"></script>
   <script src="js/windows.js"></script>
+  <!-- toast.js: HUD.toast; widgets.js: the widget registry, menus, minimize buttons and sheets.
+       both before the widget scripts, which register themselves when they load -->
+  <script src="js/toast.js"></script>
+  <script src="js/widgets.js"></script>
+  <script src="js/clock-style.js"></script>
+  <script src="js/clock-sheet.js"></script>
   <script src="js/clock.js"></script>
+  <script src="js/wallpaper-widget.js"></script>
   <script src="js/calendar.js"></script>
   <script src="js/media.js"></script>
   <script src="js/issues.js"></script>
   <script src="js/todo.js"></script>
+  <script src="js/todo-settings.js"></script>
   <script src="js/notifications.js"></script>
   <script src="js/terminal.js"></script>
   <script src="js/main.js"></script>

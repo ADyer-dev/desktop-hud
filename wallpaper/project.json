@@ -22,6 +22,8 @@
       "background_video": { "order": 7, "text": "Background video (overrides image)", "type": "file", "fileType": "video", "value": "", "condition": "use_theme.value == false" },
       "background_blur": { "order": 8, "text": "Background blur", "type": "slider", "min": 0, "max": 40, "value": 0, "condition": "use_theme.value == false" },
       "background_dim": { "order": 9, "text": "Background dim", "type": "slider", "min": 0, "max": 90, "value": 0 },
+      "background_folder": { "order": 9, "text": "Background folder (shuffles its pictures, theme off)", "type": "textinput", "value": "" },
+      "background_shuffle_minutes": { "order": 9, "text": "Background shuffle (minutes)", "type": "slider", "min": 1, "max": 120, "value": 15 },
       "schemecolor": { "order": 10, "text": "Focus accent color", "type": "color", "value": "0.92 0.92 0.92" },
       "panel_opacity": { "order": 11, "text": "Panel opacity", "type": "slider", "min": 20, "max": 100, "value": 80 },
       "ui_scale": { "order": 12, "text": "UI scale (%)", "type": "slider", "min": 60, "max": 160, "value": 100 },
@@ -38,7 +40,8 @@
       "show_media": { "order": 18, "text": "Widget: now playing", "type": "bool", "value": true },
       "show_todo": { "order": 19, "text": "Widget: todos & notes", "type": "bool", "value": true },
       "show_notifications": { "order": 20, "text": "Widget: notifications", "type": "bool", "value": true },
-      "show_terminal": { "order": 21, "text": "Widget: terminal", "type": "bool", "value": true }
+      "show_terminal": { "order": 21, "text": "Widget: terminal", "type": "bool", "value": true },
+      "show_wallpaper": { "order": 22, "text": "Widget: wallpaper", "type": "bool", "value": true }
     }
   }
 }

@@ -4,8 +4,10 @@ companion/node_modules/
 companion/data/
 companion/config.json
 companion/helper/*.exe
+companion/helper/*.dll
 wallpaper/config.js
 wallpaper/vendor/
 start-companion.vbs
 wallpaper/themes/
 .claude/
+.worktrees/

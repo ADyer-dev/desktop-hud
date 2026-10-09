@@ -10,7 +10,9 @@
 // the newest one that carried real sound (a band above 2%, before the automatic gain). the settings panel reads both to tell
 // no feed at all (we's audio recording off) from a feed of silence (we recording a device nothing
 // plays through) from music that is simply quiet
-HUD.audio = { bass: 0, bassAvg: 0, beat: 0, treble: 0, level: 0, bands: new Float32Array(64), lastAt: 0, lastLoudAt: 0 };
+// helperAt: performance.now() of the newest frame from the companion's loopback feed (0 = none or
+// gone quiet); while it is fresh that feed owns HUD.audio and the wallpaper engine listener stands down
+HUD.audio = { bass: 0, bassAvg: 0, beat: 0, treble: 0, level: 0, bands: new Float32Array(64), lastAt: 0, lastLoudAt: 0, helperAt: 0 };
 
 HUD.scene = (function () {
   const THEME = 'themes/darkgirl/';
@@ -176,7 +178,7 @@ HUD.scene = (function () {
       document.getElementById('bg-girl').src = THEME + (opts.colored ? 'colored' : 'bw') + '.png';
       document.getElementById('bg-earring').style.display = opts.earring ? '' : 'none';
     }
-    const on = HUD.props.use_theme !== false;
+    const on = HUD.backgrounds.themeOn(HUD.props); // a background folder keeps the scene off
     document.body.classList.toggle('themed', on && mode !== 'none');
     document.getElementById('bg-canvas').classList.toggle('on', on && mode === 'webgl');
     document.getElementById('bg-layers').classList.toggle('on', on && mode === 'css');
@@ -195,6 +197,7 @@ HUD.scene = (function () {
     // ~8% peak through pebble speakers, glitch dead until the test button
     let peak = 0;
     window.wallpaperRegisterAudioListener((arr) => {
+      if (performance.now() - a.helperAt < HELPER_FRESH_MS) return; // the loopback feed is live
       a.lastAt = performance.now();
       // 128 values: 64 left + 64 right, low -> high frequency
       let bass = 0, treble = 0, sum = 0, rawMax = 0;
@@ -226,8 +229,40 @@ HUD.scene = (function () {
     });
   }
 
+  // the companion's loopback feed (issue #3, config audio.loopback): the helper computes 16 bands
+  // plus bass / treble / level / beat from the default output device at ~30 Hz, already smoothed
+  // and gated on real sound, so the values go straight in. {active:false} = 2 s of silence
+  const HELPER_FRESH_MS = 500;
+  /**
+   * Feeds HUD.audio from the companion's 'audio' messages.
+   *
+   * @returns {void}
+   */
+  function initHelperAudio() {
+    const a = HUD.audio;
+    const unit = (v) => Math.max(0, Math.min(1, Number(v) || 0));
+    HUD.on('audio', (m) => {
+      if (!m.active) {
+        a.helperAt = 0;
+        a.bass = a.treble = a.level = a.beat = 0;
+        a.bands.fill(0);
+        return;
+      }
+      const now = performance.now();
+      a.helperAt = a.lastAt = a.lastLoudAt = now;
+      const b = Array.isArray(m.b) && m.b.length ? m.b : [0];
+      for (let i = 0; i < 64; i++) a.bands[i] = unit(b[Math.floor((i * b.length) / 64)]);
+      a.bass = unit(m.bass);
+      a.treble = unit(m.treble);
+      a.level = unit(m.lvl);
+      a.beat = unit(m.beat);
+      a.bassAvg += (a.bass - a.bassAvg) * 0.04;
+    });
+  }
+
   async function start() {
     initAudio();
+    initHelperAudio();
     requestAnimationFrame(frame);
     HUD.onProps((p) => {
       opts.colored = !!p.theme_colored;

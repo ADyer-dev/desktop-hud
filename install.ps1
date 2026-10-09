@@ -12,6 +12,8 @@
                        Without it a running companion is never touched, even after companion changes.
 .PARAMETER WallpaperEngineDir  Override WE install dir if auto-detect fails.
 .PARAMETER TerminalDir  Folder new terminals open in (default: the folder containing desktop-hud).
+.PARAMETER DesktopHost  Download the WebView2 SDK and build HudHost.exe (desktop mode) even while
+                       desktopHost.enabled is off. Later runs keep rebuilding it once it exists.
 #>
 param(
   [switch]$NoLlm,
@@ -19,7 +21,8 @@ param(
   [switch]$NoStart,
   [switch]$Restart,
   [string]$WallpaperEngineDir,
-  [string]$TerminalDir
+  [string]$TerminalDir,
+  [switch]$DesktopHost
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -32,6 +35,9 @@ $Node      = Join-Path $NodeDir 'node.exe'
 $NodeVer   = 'v24.21.0'
 
 function Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
+# shared with the Restart HUD / Start HUD shortcuts: paths, the launcher text, the shortcuts (issue #25)
+. (Join-Path $Root 'scripts\hud-control.ps1')
+$HudPaths = Get-HudPaths -Root $Root
 $utf8 = New-Object Text.UTF8Encoding $false  # no BOM (PS 5.1's -Encoding UTF8 adds one; node's JSON.parse rejects it)
 
 # ---------------------------------------------------------------- 1. Node runtime (portable, no system install)
@@ -108,9 +114,33 @@ if (-not $NoLlm) {
 # a companion started elsewhere (logon shortcut, start-companion.vbs) has no matching record, so
 # the fallback compares file mtimes with the process start time and refreshes the record when
 # nothing is newer - a stale record alone must never look like a change.
+# HudHelper.exe's sources: MediaSessionPicker.cs and AudioAnalyzer.cs are the pure halves
+# (unit tests: helper\tests\run-tests.ps1), AudioLoopback.cs the loopback audio capture
+$HelperSources = @('HudHelper.cs', 'MediaSessionPicker.cs', 'AudioAnalyzer.cs', 'AudioLoopback.cs') | ForEach-Object { Join-Path $Companion "helper\$_" }
+# HudHost.exe's sources (the desktop layer host, issue #1; HostLogic.cs is its pure, unit-tested
+# half). never part of $HelperSources: that list is compiled into HudHelper.exe, and a second Main
+# fails the build (CS0017)
+$HostSources = @('HudHost.cs', 'HostWindow.cs', 'DesktopZOrder.cs', 'DesktopMenu.cs', 'DisplayMonitors.cs', 'PauseWatch.cs', 'HostLogic.cs') | ForEach-Object { Join-Path $Companion "helper\$_" }
+$HostUdf = Join-Path $Companion 'data\webview2'  # the host's WebView2 user data folder
+$hostExe = Join-Path $Companion 'helper\HudHost.exe'
+function Test-DesktopHostEnabled {
+  <#
+  .SYNOPSIS
+    True when companion/config.json sets desktopHost.enabled to true; false when the file is
+    missing or is not valid json.
+  #>
+  $f = Join-Path $Companion 'config.json'
+  if (-not (Test-Path $f)) { return $false }
+  try { $j = Get-Content $f -Raw | ConvertFrom-Json } catch { return $false }
+  [bool]($j.PSObject.Properties['desktopHost'] -and $j.desktopHost.enabled -eq $true)
+}
+# the desktop host is wanted with -DesktopHost, with desktopHost.enabled, or once HudHost.exe is
+# built (so later runs keep rebuilding it). otherwise nothing here downloads the webview2 sdk,
+# builds HudHost, or stops it
+$WantHost = [bool]($DesktopHost -or (Test-DesktopHostEnabled) -or (Test-Path $hostExe))
 function Get-CompanionFiles {
   $files = @(Get-ChildItem (Join-Path $Companion 'src') -Filter *.js -File | Sort-Object Name | ForEach-Object { $_.FullName })
-  $files += (Join-Path $Companion 'package-lock.json'), (Join-Path $Companion 'helper\HudHelper.cs'), (Join-Path $Companion 'config.json')
+  $files += @(Join-Path $Companion 'package-lock.json') + $HelperSources + $HostSources + @(Join-Path $Companion 'config.json')
   $files | Where-Object { Test-Path $_ }
 }
 function Get-CompanionStamp {
@@ -125,8 +155,23 @@ function Get-CompanionStamp {
   $sha = [Security.Cryptography.SHA256]::Create()
   -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($parts -join '|')) | ForEach-Object { $_.ToString('x2') })
 }
+# HudHost.exe exits with the companion by itself; this covers -Restart and orphans. the next host
+# can open the WebView2 user data folder only once the old browser processes are gone
+function Stop-DesktopHost {
+  Get-Process HudHost -ErrorAction SilentlyContinue | Stop-Process -Force
+  $deadline = (Get-Date).AddSeconds(5)
+  while ((Get-Date) -lt $deadline) {
+    $left = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" -ErrorAction SilentlyContinue |
+      Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($HostUdf, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+    if ($left.Count -eq 0) { return }
+    Start-Sleep -Milliseconds 250
+  }
+  Write-Warning "WebView2 processes still hold $HostUdf after 5 s; the next desktop host start retries."
+}
 $pidFile   = Join-Path $Companion 'data\companion.pid'
 $stampFile = Join-Path $Companion 'data\companion.stamp'
+New-Item -ItemType Directory -Force (Split-Path $stampFile) | Out-Null  # fresh clone: config.js creates data/ only once the companion runs
+New-Item -ItemType Directory -Force $HudPaths.LogDir | Out-Null  # every HUD log, rotating (companion/src/logs.js)
 $running = $null
 if (Test-Path $pidFile) {
   $old = Get-Content $pidFile -ErrorAction SilentlyContinue
@@ -157,6 +202,7 @@ if ($running -and $Restart) {
   Step "Stopping companion (pid $($running.Id)) - every terminal session ends (-Restart)"
   Stop-Process -Id $running.Id -Force; Start-Sleep -Milliseconds 800
   Get-Process HudHelper -ErrorAction SilentlyContinue | Stop-Process -Force
+  if ($WantHost) { Stop-DesktopHost }
 } elseif ($KeepCompanion) {
   if ($stale) {
     $names = ($changed | ForEach-Object { $_.Substring($Root.Length + 1) }) -join ', '
@@ -166,20 +212,59 @@ if ($running -and $Restart) {
   }
 } else {
   Get-Process HudHelper -ErrorAction SilentlyContinue | Stop-Process -Force  # orphaned helper from a crashed companion
+  if ($WantHost) { Stop-DesktopHost }  # and an orphaned desktop host
 }
 
 # ---------------------------------------------------------------- 4. native helper (keyboard relay, clipboard, media keys)
-$src = Join-Path $Companion 'helper\HudHelper.cs'
+$fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+$srcs = $HelperSources
 $exe = Join-Path $Companion 'helper\HudHelper.exe'
-if ($KeepCompanion -and (Test-Path $exe) -and (Get-Item $src).LastWriteTime -gt (Get-Item $exe).LastWriteTime) {
-  Write-Warning 'HudHelper.cs changed but the running companion holds HudHelper.exe; it compiles on the next -Restart.'
-} elseif (-not (Test-Path $exe) -or (Get-Item $src).LastWriteTime -gt (Get-Item $exe).LastWriteTime) {
+$srcTime = ($srcs | ForEach-Object { (Get-Item $_).LastWriteTime } | Measure-Object -Maximum).Maximum
+if ($KeepCompanion -and (Test-Path $exe) -and $srcTime -gt (Get-Item $exe).LastWriteTime) {
+  Write-Warning 'The helper sources changed but the running companion holds HudHelper.exe; it compiles on the next -Restart.'
+} elseif (-not (Test-Path $exe) -or $srcTime -gt (Get-Item $exe).LastWriteTime) {
   Step 'Compiling HudHelper.exe'
-  $fw  = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
   $wmd = Join-Path $env:WINDIR 'System32\WinMetadata'
   & (Join-Path $fw 'csc.exe') -nologo -target:winexe -optimize "-out:$exe" -r:System.Windows.Forms.dll `
-    "-r:$fw\System.Runtime.dll" "-r:$fw\System.Runtime.InteropServices.WindowsRuntime.dll" "-r:$wmd\Windows.Foundation.winmd" "-r:$wmd\Windows.Media.winmd" "-r:$wmd\Windows.Storage.winmd" $src
+    "-r:$fw\System.Runtime.dll" "-r:$fw\System.Runtime.InteropServices.WindowsRuntime.dll" "-r:$wmd\Windows.Foundation.winmd" "-r:$wmd\Windows.Media.winmd" "-r:$wmd\Windows.Storage.winmd" $srcs
   if ($LASTEXITCODE) { throw 'helper compile failed' }
+}
+# LowPri.exe: marks llama-server as background work (ecoqos, low memory priority, idle gpu
+# scheduling) and reports the shell's full-screen state; see companion/src/yield.js
+$lpSrc = Join-Path $Companion 'helper\LowPri.cs'
+$lpExe = Join-Path $Companion 'helper\LowPri.exe'
+if (-not (Test-Path $lpExe) -or (Get-Item $lpSrc).LastWriteTime -gt (Get-Item $lpExe).LastWriteTime) {
+  Step 'Compiling LowPri.exe'
+  & (Join-Path $fw 'csc.exe') -nologo -target:exe -optimize "-out:$lpExe" $lpSrc
+  if ($LASTEXITCODE) { throw 'LowPri compile failed' }
+}
+
+# ---------------------------------------------------------------- 4b. desktop layer host (HudHost.exe, issue #1)
+# only when the desktop host is wanted ($WantHost, step 3): wallpaper engine users get no download
+# and no build. first the pinned webview2 sdk (get-webview2.ps1: download, sha-256, microsoft
+# signature), then every c# unit test suite; a failure in either skips this build and leaves
+# HudHelper alone
+if ($WantHost) {
+  $helperDir = Join-Path $Companion 'helper'
+  & (Join-Path $helperDir 'get-webview2.ps1')
+  $hostBuild = -not $LASTEXITCODE
+  if (-not $hostBuild) { Write-Warning 'The WebView2 SDK is not in place (see above); HudHost.exe is not rebuilt.' }
+  if ($hostBuild) {
+    & (Join-Path $helperDir 'tests\run-tests.ps1')
+    if ($LASTEXITCODE) { Write-Warning 'A C# unit test suite failed (see the FAIL lines above); HudHost.exe is not rebuilt.'; $hostBuild = $false }
+  }
+  if ($hostBuild) {
+    $hostRunning = [bool](Get-Process HudHost -ErrorAction SilentlyContinue)
+    $hostSrcTime = ($HostSources | ForEach-Object { (Get-Item $_).LastWriteTime } | Measure-Object -Maximum).Maximum
+    if ($hostRunning -and (Test-Path $hostExe) -and $hostSrcTime -gt (Get-Item $hostExe).LastWriteTime) {
+      Write-Warning 'The desktop host sources changed but HudHost.exe is running; it compiles on the next -Restart.'
+    } elseif (-not (Test-Path $hostExe) -or $hostSrcTime -gt (Get-Item $hostExe).LastWriteTime) {
+      Step 'Compiling HudHost.exe'
+      & (Join-Path $fw 'csc.exe') -nologo -target:winexe -platform:x64 -optimize "-out:$hostExe" -r:System.Windows.Forms.dll -r:System.Drawing.dll `
+        "-r:$helperDir\Microsoft.Web.WebView2.Core.dll" "-r:$helperDir\Microsoft.Web.WebView2.WinForms.dll" $HostSources
+      if ($LASTEXITCODE) { throw 'HudHost compile failed' }
+    }
+  }
 }
 
 # ---------------------------------------------------------------- 5. config + token
@@ -239,7 +324,12 @@ if (-not $WallpaperEngineDir) {
   }
   $WallpaperEngineDir = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 }
-if ($WallpaperEngineDir) {
+# desktop mode (desktopHost.enabled in companion/config.json, read in step 5): HudHost shows the
+# HUD, and a second HUD in wallpaper engine would fight it over terminal size and key relay
+$DesktopMode = [bool]($cfg.PSObject.Properties['desktopHost'] -and $cfg.desktopHost.enabled -eq $true)
+if ($DesktopMode) {
+  Step 'Desktop mode is on (desktopHost.enabled in companion/config.json): skipping the Wallpaper Engine sync'
+} elseif ($WallpaperEngineDir) {
   $dest = Join-Path $WallpaperEngineDir 'projects\myprojects\desktop-hud'
   Step "Syncing wallpaper to $dest"
   robocopy $Wallpaper $dest /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
@@ -249,13 +339,9 @@ if ($WallpaperEngineDir) {
 }
 
 # ---------------------------------------------------------------- 8. launcher + startup
-$vbs = Join-Path $Root 'start-companion.vbs'
-@"
-' Starts the Desktop HUD companion with no console window.
-Set sh = CreateObject("WScript.Shell")
-sh.CurrentDirectory = "$Companion"
-sh.Run """$Node"" src\server.js", 0, False
-"@ | Set-Content $vbs -Encoding ASCII
+$vbs = $HudPaths.Vbs
+# node with no window, its stderr into data\logs\companion-stderr.log (a crash before logging starts)
+[IO.File]::WriteAllText($vbs, (Get-HudLauncherVbs -Paths $HudPaths), [Text.Encoding]::ASCII)
 
 # HUD Bash / HUD PowerShell: shells that live in the companion, so their windows can be
 # dragged into the wallpaper's terminal widget and popped back out.
@@ -282,6 +368,12 @@ $fragment = @{ profiles = @(
 ) }
 [IO.File]::WriteAllText((Join-Path $fragDir 'hud.json'), ($fragment | ConvertTo-Json -Depth 5), $utf8)
 
+# Restart HUD / Start HUD (scripts/restart-hud.ps1, start-hud.ps1), in the Start menu and on the
+# desktop. Re-runs overwrite them.
+Step 'Creating Restart HUD / Start HUD shortcuts'
+$hudShortcuts = Get-HudShortcutSpecs -Root $Root
+Set-HudShortcuts -Specs $hudShortcuts -Folders @($programs, [Environment]::GetFolderPath('Desktop'))
+
 $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'Desktop HUD companion.lnk'
 if (-not $NoStartup) {
   Step 'Registering companion to start at logon'
@@ -303,12 +395,13 @@ if (-not $NoStart -and -not $KeepCompanion) {
     Invoke-WebRequest "http://127.0.0.1:$($cfg.port)/" -UseBasicParsing -TimeoutSec 3 | Out-Null
     Write-Host "Companion is up on http://127.0.0.1:$($cfg.port)" -ForegroundColor Green
   } catch {
-    Write-Warning "Companion didn't answer yet - check companion\data\companion.log"
+    Write-Warning "Companion didn't answer yet - check $($HudPaths.LogDir) (companion.log, companion-stderr.log)"
   }
 }
 
 Write-Host ''
-Write-Host 'Done. In Wallpaper Engine: Installed tab -> "Desktop HUD" (under your projects).' -ForegroundColor Green
+if ($DesktopMode) { Write-Host 'Done. Desktop mode: HudHost.exe shows the HUD on the desktopHost.monitor monitor while the companion runs.' -ForegroundColor Green }
+else { Write-Host 'Done. In Wallpaper Engine: Installed tab -> "Desktop HUD" (under your projects).' -ForegroundColor Green }
 Write-Host "Browser preview/dev: http://127.0.0.1:$($cfg.port)/?token=$($cfg.token)"
 
 exit 0

@@ -9,7 +9,9 @@ of the *Dark Girl* scene.
 ```
 wallpaper/   the WE web wallpaper (HTML/CSS/JS, xterm.js)
 companion/   local Node service: PTYs, notifications, calendar, storage
-  helper/    HudHelper.cs – native keyboard relay, clipboard, media keys
+  helper/    HudHelper.cs – native keyboard relay, clipboard, media sessions
+             MediaSessionPicker.cs – which media session the HUD follows (pure, unit tested)
+             HudHost.cs + HostWindow.cs … – desktop mode host (WebView2), HostLogic.cs its unit-tested rules
 install.ps1  one-shot setup (idempotent – re-run after any change)
 ```
 
@@ -23,7 +25,8 @@ fills those gaps:
 |---|---|
 | Terminal | `node-pty` running `C:\Program Files\Git\bin\bash.exe --login -i`. Sessions live in the companion, so they survive wallpaper reloads/switches. |
 | Typing | When you click a terminal/todo/note, the wallpaper asks for *capture*. `HudHelper.exe` then swallows keys **only while the desktop is the foreground window** and relays them. Click any app (or anywhere else on the wallpaper) and your keyboard is normal again. Win-key combos, Alt+Tab, media/volume keys always pass through. |
-| Now playing | `HudHelper.exe` reads Windows media sessions directly (the volume-flyout player: Spotify, browsers…) – title, artist, album art, position – and controls that session (play/pause, skip, click-to-seek). Prefers whatever is playing, then Spotify. WE's media integration is only a fallback. |
+| Now playing | `HudHelper.exe` reads Windows media sessions directly (the volume-flyout player: Spotify, browsers…) – title, artist, album art, position – and controls that session (play/pause, skip, click-to-seek). It follows the source that started playing last; with nothing playing it stays on the last one, then the current session, then Spotify. Every session goes out as a source with an id, and the helper's `media`, `seek` and `follow` commands take that id (`helper/MediaSessionPicker.cs`, tests: `helper/tests/run-tests.ps1`). WE's media integration is only a fallback. |
+| Audio-reactive feed | Off by default; `"audio": { "loopback": true }` in `companion/config.json` turns it on. `HudHelper.exe` captures what the default **output** device plays (WASAPI loopback, never the microphone), computes 16 bands plus bass, mid, treble, level and beat (`helper/AudioAnalyzer.cs`, tests: `helper/tests/run-tests.ps1`) and streams ~30 frames/s into `HUD.audio`. Only the numbers leave the helper; no audio is written anywhere. While it flows, WE's audio listener stands down. |
 | Notifications | Read from Windows' own toast database (`%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`). Read-only. |
 | Calendar | Any ICS feed(s). |
 | Todos / notes | `companion/data/store.json` |
@@ -77,31 +80,89 @@ Milk now-playing typography is the scene's own. Not recreated: iris movement.
 
 ### Calendar
 
-Google Calendar → Settings → your calendar → *Integrate calendar* → **Secret address in
-iCal format**. Put it in `companion/config.json`:
+Right-click the calendar → **Settings…** → **+ Add calendar**, then paste the calendar's secret
+ICS address and click **Add**. Each calendar has a name, a color (its events show it), an on/off
+switch, **Test** (downloads it once and counts its events) and **✕** (remove, with Undo). A
+saved address shows only as "set"; **Replace** pastes a new one. The status line shows
+"N calendars, last sync Xm ago", or the error.
 
-```json
-"calendar": { "icsUrls": ["https://calendar.google.com/calendar/ical/.../basic.ics"] }
-```
-
-List as many as you like – one entry per calendar. Where to find the link:
+The list lives in `companion/config.json` as `calendar.sources`. An older `calendar.icsUrls`
+list still works: the sheet shows its entries and moves them into `sources` on the first save.
+Where to find the link:
 
 - **Google** – one secret address per calendar (repeat for each calendar in the left sidebar).
 - **Outlook.com / Microsoft 365** – Settings → Calendar → *Shared calendars* → *Publish a
   calendar* → copy the **ICS** link.
 - **iCloud** – Calendar app → share icon next to the calendar → *Public Calendar* → copy the
   `webcal://` link (it is used as https).
-- **An exported file** – a full path such as `"C:\\Users\\you\\Documents\\work.ics"`. A file is
-  a snapshot: it only changes when you export again.
+- **An exported file** – edit `config.json` by hand: a source whose `url` is a full path such as
+  `"C:\\Users\\you\\Documents\\work.ics"`. A file is a snapshot: it only changes when you export again.
 
-The calendar section is applied **live**: save `config.json` and the widget updates within a
-couple of seconds – no companion restart, so terminal sessions are untouched. Links are
+The calendar section is applied **live**: a save in the sheet, or in `config.json`, updates the
+widget within a couple of seconds – no companion restart, so terminal sessions are untouched. Links are
 re-fetched every `refreshMinutes` (default 10). A meeting with a Google Meet link (Google's feed
 carries it) shows a **Meet** tag; click the row and the call opens in your default browser. The
 widget is otherwise read-only, and these links are
 secrets (anyone holding one can read that calendar); `config.json` is git-ignored. Other config
 sections still need a restart (`install.ps1 -Restart`, or `stop-companion.ps1` then
 `start-companion.vbs`).
+
+### Desktop mode (no Wallpaper Engine)
+
+`HudHost.exe` shows the HUD as a layer at the back of the desktop on one monitor: over the
+normal Windows wallpaper (slideshows keep working), under every app window, clickable and
+typeable. It uses the WebView2 runtime that ships with Windows 11 (Evergreen, updated by
+Microsoft). Off by default; turn it on in `companion/config.json`:
+
+```json
+{ "desktopHost": { "enabled": true, "monitor": "MSI MP165 E6" } }
+```
+
+`monitor` is `"primary"`, `"secondary"` (the single non-primary monitor) or a monitor name
+exactly as Settings → System → Display shows it. A missing monitor falls back to the primary,
+and the HUD moves back when it returns.
+
+1. Unload the Desktop HUD wallpaper in Wallpaper Engine (two HUDs fight over the terminal size
+   and the key relay; the companion log warns when both connect).
+2. Run `install.ps1 -Restart` (this ends every terminal session). It downloads the pinned
+   WebView2 SDK (checked by SHA-256 and Microsoft's signature), runs the C# unit tests, builds
+   `HudHost.exe`, and skips the Wallpaper Engine sync while desktop mode is on. Without desktop
+   mode none of this runs; if `companion.log` says `host missing`, run `install.ps1 -DesktopHost`.
+3. The HUD covers the desktop icons on its monitor: hide them (right-click the desktop → View →
+   Show desktop icons) or delete them.
+4. To see the Windows wallpaper, turn off **Dark Girl background** in the HUD's Settings; a
+   theme, image or video you pick there paints over the wallpaper. The glass panels only blur
+   what the HUD paints itself, so for blurred panels give it a background folder (below).
+5. Audio reactivity needs `"audio": { "loopback": true }` in `companion/config.json`.
+
+**Background folder.** The HUD can shuffle the pictures (.jpg, .jpeg, .png, .webp) of one
+folder behind its panels: a random one, then another random one (never the same twice in a
+row) every *Background shuffle (minutes)*, with a 1.5 s crossfade (none when Windows asks for
+reduced motion). The Dark Girl scene, image and video stay off while a folder is set, and the
+shuffle pauses while the HUD is paused. Set the folder in Settings → **Background folder**, or
+give desktop mode a default in `companion/config.json` (a folder typed in Settings wins):
+
+```json
+"backgrounds": { "folder": "C:/Users/you/Pictures/backgrounds" }
+```
+
+The companion reads the folder from its own saved settings, never from the page, and serves
+only image files directly inside it (`/backgrounds/list`, `/backgrounds/image?name=`, both
+token-checked). A folder set only in Wallpaper Engine's own properties panel is not seen by the
+companion; set it in the HUD's Settings. A changed `backgrounds.folder` applies when the HUD
+next reconnects (reload it, or restart the companion).
+
+Right-click on empty HUD space opens the Windows desktop menu with **Display settings** and
+**Personalize** on top. It is the classic menu: *View*, *Sort by* and *Refresh* may be missing
+or grayed. The HUD pauses drawing (terminals keep running) while a window covers its monitor,
+the session is locked, or the display is off. Win+D shows it above the desktop; click it and
+type as usual.
+
+Troubleshooting: the host's output is in `companion/data/logs/hudhost.log` (see *Logs and
+restarting*); its exits and fatal errors are also in `companion.log` there. Microsoft
+Defender may flag `HudHost.exe`, a locally built exe that hosts a browser and shell menus;
+install.ps1 builds it from `companion/helper/*.cs`, so allow it there. `HudHost.exe
+--dwm-transparency` is the fallback transparency method if the page shows a black background.
 
 ## Using it
 
@@ -295,7 +356,7 @@ of 3.1 GB, so a game gets it back) and reloads it on the next draft. Config, all
   "llm": {
     "enabled": true,
     "model": "models/Qwen3.5-4B-Q4_K_M.gguf",
-    "sleepSeconds": 300,
+    "sleepSeconds": 30,
     "gpuLayers": 99,
     "sampling": { "temperature": 0, "topP": 0.8, "topK": 20, "minP": 0, "presencePenalty": 1.5 }
   }
@@ -313,6 +374,33 @@ count as Q4_K_M for 160 MiB more VRAM); the prompt is
 scores a model, prompt or sampling change against the fixture set (the shipped setup gets
 25/30 exact label sets; how the choice was made is in `docs/research/`). Windows voice typing (Win+H) cannot type into a wallpaper; dictating a
 note goes through the push-to-talk chord instead (see **Voice notes** below).
+
+### Staying out of the way
+
+The model is background work and loses every contest with what you are doing. On spawn the
+companion puts `llama-server` in the Idle priority class, and once the model has loaded
+`companion/helper/LowPri.exe` (compiled by `install.ps1`) marks the process EcoQoS (Windows
+schedules it onto the E-cores whenever the P-cores have foreground work), sets its memory
+priority to low (its pages are evicted first) and its WDDM scheduling class to idle (its GPU
+work packets go last). The server's own threads run low (`--prio -1`) and are capped. Before
+a draft, once our own GPU work has been quiet for two seconds, the companion asks
+`nvidia-smi` for utilization and the shell whether a full-screen app owns the display; it
+waits up to `gpuWaitSeconds` for the GPU to come free and then refuses the draft ("the gpu
+is busy with another program") instead of contending. After `sleepSeconds` idle the weights
+leave VRAM and RAM (0.2 GB and 0.4 GB stay for the process, at 0 % CPU). Config, all optional:
+
+```json
+{
+  "llm": {
+    "yield": { "lowPriority": true, "threads": 8, "gpuBusyPct": 70, "gpuWaitSeconds": 10 }
+  }
+}
+```
+
+`threads: 0` lets llama-server pick (all cores); `gpuBusyPct: 0` never checks the GPU;
+`lowPriority: false` leaves the process at normal priority.
+`node companion/tools/model-matrix-bench.mjs <manifest.json> --route --cpu` scores a list of
+GGUFs on the fixtures and measures each one's loaded and asleep footprint.
 
 ### Code-grounded drafts
 
@@ -417,11 +505,42 @@ the recording is a temp WAV deleted right after transcription.
 }
 ```
 
+## Logs and restarting
+
+Every HUD log is in one folder: `companion/data/logs/`.
+
+| File | What writes it |
+|---|---|
+| `companion.log` | the companion (also gets HudHost exits and fatal errors, llama/whisper crash lines) |
+| `companion-stderr.log` | the companion's stderr, overwritten on each start: a crash before logging starts lands here |
+| `hudhost.log` | HudHost.exe output (desktop mode) |
+| `hudhelper.log` | HudHelper.exe stderr |
+| `llama-server.log` | the drafting model server (`llama-enrich.log` when the explorer has its own server) |
+| `whisper-server.log` | the voice-note server |
+
+Each file rotates at 2 MiB: `name.log` becomes `name.log.1`, older files shift up to
+`name.log.5`, and the oldest is deleted.
+
+`install.ps1` adds two shortcuts to the Start menu and the desktop. Each runs as you (no
+admin prompt) and ends with a Windows notification:
+
+- **Restart HUD** (`scripts/restart-hud.ps1`): stops the companion, HudHost, HudHelper, the
+  companion's own llama-server and whisper-server, and the host's WebView2 processes, then
+  starts the companion the same way logon does and waits up to 20 s for it to answer. Every
+  terminal session in the HUD ends. Other llama-servers and other node processes keep running.
+- **Start HUD** (`scripts/start-hud.ps1`): does nothing when the companion already answers;
+  otherwise the same as Restart HUD.
+
+When the companion does not answer, the notification shows the log folder, an **Open logs**
+button, and the last 20 lines of `companion-stderr.log` (when it has text) or `companion.log`.
+Add `-WhatIf` to either script to see what it would stop and start without
+touching anything. Self-tests: `scripts/tests/hud-control.test.ps1` (part of `npm test`).
+
 ## Development
 
 Open `http://127.0.0.1:17865/?token=<token>` in a browser (the install output prints it).
 Keyboard works natively there. Edit files in `wallpaper/`, then re-run `install.ps1 -NoStartup`
-to sync into Wallpaper Engine. Logs: `companion/data/companion.log`.
+to sync into Wallpaper Engine. Logs: `companion/data/logs/` (see *Logs and restarting*).
 
 `npm test` in `companion/` runs the tests. The wallpaper ones load `wallpaper/` in headless
 Chrome (or Edge; `CHROME_PATH` picks one) against a fake companion socket, so they need no

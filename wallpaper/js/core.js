@@ -42,6 +42,22 @@ window.HUD = (function () {
     set(k, v) { if (uiState[k] === v) return; uiState = { ...uiState, [k]: v }; send({ t: 'store.set', key: 'ui', value: uiState }); },
   };
 
+  /**
+   * Fetches one of the companion's http routes with the token in the x-hud-token header, so the
+   * token never sits in a url (urls land in logs, history and caches).
+   *
+   * @param {string} p - route path, e.g. '/backgrounds/list'
+   * @param {Record<string, string>} [params] - query parameters; never the token
+   * @param {RequestInit} [init] - extra fetch options; its headers are kept
+   * @returns {Promise<Response>} the response; rejects when the companion is unreachable
+   * @example
+   * const r = await HUD.companionFetch('/backgrounds/image', { name: 'beach.jpg' });
+   */
+  function companionFetch(p, params = {}, init = {}) {
+    const q = new URLSearchParams(params).toString();
+    return fetch(`http://127.0.0.1:${PORT}${p}${q ? `?${q}` : ''}`, { ...init, headers: { ...(init.headers || {}), 'x-hud-token': TOKEN } });
+  }
+
   function setStatus(text) {
     const el = $('#status');
     el.textContent = text || '';
@@ -51,7 +67,7 @@ window.HUD = (function () {
   function connect() {
     if (!TOKEN) { setStatus('No companion token — run install.ps1'); return; }
     ws = new WebSocket(`ws://127.0.0.1:${PORT}`);
-    ws.onopen = () => ws.send(JSON.stringify({ t: 'hello', token: TOKEN }));
+    ws.onopen = () => ws.send(JSON.stringify({ t: 'hello', token: TOKEN, host }));
     ws.onmessage = (e) => {
       const msg = JSON.parse(e.data);
       if (msg.t === 'state' && !connected) { connected = true; setStatus(''); emit('connected'); }
@@ -117,7 +133,20 @@ window.HUD = (function () {
   // Defaults for running in a normal browser. Mirrors project.json: settings.js owns the full
   // schema (labels, ranges, options) and derives these from it, so the two cannot drift.
   const DEFAULTS = {};
-  function defineDefaults(d) { Object.assign(DEFAULTS, d); Object.assign(base, d); Object.assign(props, d); }
+  let savedLocal = null; // the localStorage overrides as load() read them, unknown keys included
+  /**
+   * Adds property defaults. A key defined after load() (a widget's own setting, widgets.js) also
+   * takes its localStorage override then, which load() had to drop as unknown.
+   *
+   * @param {Record<string, unknown>} d - key -> default value
+   * @returns {void}
+   */
+  function defineDefaults(d) {
+    Object.assign(DEFAULTS, d); Object.assign(base, d); Object.assign(props, d);
+    if (!savedLocal) return;
+    const late = Object.keys(d).filter((k) => k in savedLocal && !(k in overrides));
+    if (late.length) setOverrides({ ...overrides, ...Object.fromEntries(late.map((k) => [k, savedLocal[k]])) }, false);
+  }
 
   // still mode (?still=1, used by companion/tools/set-lockscreen.mjs): background only and
   // frozen. that page never talks to the companion, so the panel's saved values arrive in
@@ -143,6 +172,14 @@ window.HUD = (function () {
   const settings = {
     get: () => ({ ...overrides }),
     base: (k) => base[k],
+    /**
+     * Sets a host-supplied default under the overrides (desktop mode's backgrounds.folder).
+     *
+     * @param {string} k - property key
+     * @param {unknown} v - the default value
+     * @returns {void}
+     */
+    setBase(k, v) { if (base[k] === v) return; base[k] = v; recompute(); },
     defaults: DEFAULTS,
     defineDefaults,
     set(k, v) { setOverrides({ ...overrides, [k]: v }, true); },
@@ -151,10 +188,14 @@ window.HUD = (function () {
     // called by settings.js once the schema (and so DEFAULTS) is known
     load() {
       if (still) { applyStillProps(); return; }
-      try { setOverrides(JSON.parse(localStorage.getItem(LS_KEY) || '{}'), false); } catch { /* nothing saved yet */ }
+      try {
+        const saved = JSON.parse(localStorage.getItem(LS_KEY) || '{}');
+        savedLocal = saved && typeof saved === 'object' ? saved : null;
+        setOverrides(saved, false);
+      } catch { /* nothing saved yet */ }
       // the companion's copy wins once it arrives. an old companion that does not know the key
       // sends nothing, and the localStorage copy stays in force
-      on('state', (m) => { if (m.settings && typeof m.settings === 'object') { setOverrides(m.settings, false); saveLocal(); } });
+      on('state', (m) => { if (m.settings && typeof m.settings === 'object') { savedLocal = null; setOverrides(m.settings, false); saveLocal(); } });
       on('store', (m) => { if (m.key === 'settings') setOverrides(m.value, false); });
       // on connect, push the local copy so a companion that gained the key after the fact catches up
       on('connected', () => { if (Object.keys(overrides).length) send({ t: 'store.set', key: 'settings', value: overrides }); });
@@ -162,6 +203,9 @@ window.HUD = (function () {
   };
 
   const inWallpaperEngine = () => typeof window.wallpaperRegisterMediaPropertiesListener === 'function';
+  // which program shows the page: "desktop" (HudHost, ?host=desktop), "we" or "browser"
+  // (host-detect.js). the hello message carries it, so the companion can warn about two HUDs
+  const host = hudHostKind(location.search, inWallpaperEngine());
 
-  return { $, $$, h, uid, on, send, request, ui, connect, onProps, props, settings, still, isConnected: () => connected, inWallpaperEngine };
+  return { $, $$, h, uid, on, send, request, ui, connect, companionFetch, onProps, props, settings, still, isConnected: () => connected, inWallpaperEngine, host };
 })();
