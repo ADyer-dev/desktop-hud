@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { backgroundFolder, listImages, resolveImage, createBackgroundsRoute, BackgroundError } from './backgrounds.js';
+import { TOKEN_HEADER } from './http-auth.js';
 
 let dir, folder, outside;
 before(() => {
@@ -75,6 +76,17 @@ test('resolveImage: a link inside the folder that points outside it is refused w
   } finally { fs.rmSync(link, { force: true }); }
 });
 
+test('resolveImage: a junction inside the folder that points outside it is refused with 403', async () => {
+  // junctions need no admin on windows, so this escape is always tested there
+  const target = path.join(dir, 'elsewhere');
+  const link = path.join(folder, 'junction.jpg');
+  fs.mkdirSync(target, { recursive: true });
+  fs.symlinkSync(target, link, 'junction');
+  try {
+    await assert.rejects(resolveImage(folder, 'junction.jpg'), (e) => e instanceof BackgroundError && e.status === 403);
+  } finally { fs.rmSync(link, { recursive: true, force: true }); }
+});
+
 // ---------------------------------------------------------------- http route
 let server, base, current;
 before(async () => {
@@ -85,6 +97,9 @@ before(async () => {
   base = `http://127.0.0.1:${server.address().port}`;
 });
 after(() => server?.close());
+
+/** The token header every allowed request carries. */
+const AUTH = { [TOKEN_HEADER]: 'tok' };
 
 /**
  * Sends a GET (or another method) to the test server.
@@ -110,13 +125,34 @@ test('route: other paths are left to the static server', async () => {
 });
 
 test('route: a missing or wrong token is 403 on both routes', async () => {
-  for (const p of ['/backgrounds/list', '/backgrounds/list?token=bad', '/backgrounds/image?name=b.jpg', '/backgrounds/image?token=bad&name=b.jpg']) {
+  for (const p of ['/backgrounds/list', '/backgrounds/image?name=b.jpg']) {
     assert.equal((await get(p)).status, 403, p);
+    assert.equal((await get(p, { headers: { [TOKEN_HEADER]: 'bad' } })).status, 403, p);
   }
 });
 
+test('route: the token is read from its header only; a token in the url is refused and never served', async () => {
+  for (const p of ['/backgrounds/list?token=tok', '/backgrounds/image?token=tok&name=b.jpg']) {
+    const r = await get(p);
+    assert.equal(r.status, 403, p);
+    assert.match(JSON.parse(r.body).error, new RegExp(TOKEN_HEADER), p);
+  }
+});
+
+test('route: a cors preflight from the wallpaper engine page allows the token header; other origins are refused', async () => {
+  const pre = { method: 'OPTIONS', headers: { origin: 'null', 'access-control-request-method': 'GET', 'access-control-request-headers': TOKEN_HEADER } };
+  const r = await get('/backgrounds/image?name=b.jpg', pre);
+  assert.equal(r.status, 204);
+  assert.equal(r.headers['access-control-allow-origin'], 'null');
+  assert.match(r.headers['access-control-allow-headers'], new RegExp(TOKEN_HEADER, 'i'));
+  assert.match(r.headers['access-control-allow-methods'], /GET/);
+  const evil = await get('/backgrounds/list', { ...pre, headers: { ...pre.headers, origin: 'https://evil.example' } });
+  assert.equal(evil.status, 403);
+  assert.equal(evil.headers['access-control-allow-origin'], undefined);
+});
+
 test('route: list returns the image names as json, never cached', async () => {
-  const r = await get('/backgrounds/list?token=tok');
+  const r = await get('/backgrounds/list', { headers: AUTH });
   assert.equal(r.status, 200);
   assert.match(r.headers['content-type'], /application\/json/);
   assert.equal(r.headers['cache-control'], 'no-store');
@@ -124,41 +160,43 @@ test('route: list returns the image names as json, never cached', async () => {
 });
 
 test('route: image serves the file with its image type', async () => {
-  const r = await get('/backgrounds/image?token=tok&name=e.webp');
+  const r = await get('/backgrounds/image?name=e.webp', { headers: AUTH });
   assert.equal(r.status, 200);
   assert.equal(r.headers['content-type'], 'image/webp');
   assert.equal(r.body.toString(), 'img:e.webp');
-  assert.equal((await get('/backgrounds/image?token=tok&name=a.JPG')).headers['content-type'], 'image/jpeg');
+  assert.equal((await get('/backgrounds/image?name=a.JPG', { headers: AUTH })).headers['content-type'], 'image/jpeg');
 });
 
-test('route: traversal and other files are refused, the error is json', async () => {
-  for (const name of ['..%2Fsecret.jpg', '..%5Csecret.jpg', encodeURIComponent(outside), 'notes.txt']) {
-    const r = await get(`/backgrounds/image?token=tok&name=${name}`);
+test('route: traversal and other files are refused, the error is json and names no path', async () => {
+  for (const name of ['..%2Fsecret.jpg', '..%5Csecret.jpg', encodeURIComponent(outside), 'notes.txt', 'anim.gif']) {
+    const r = await get(`/backgrounds/image?name=${name}`, { headers: AUTH });
     assert.equal(r.status, 400, name);
-    assert.ok(JSON.parse(r.body).error, name);
+    const { error } = JSON.parse(r.body);
+    assert.ok(error, name);
+    assert.ok(!error.includes(dir), `no path in the error for ${name}`);
   }
 });
 
 test('route: the folder comes from the saved settings, a folder in the request is ignored', async () => {
-  const r = await get(`/backgrounds/list?token=tok&folder=${encodeURIComponent(dir)}`);
+  const r = await get(`/backgrounds/list?folder=${encodeURIComponent(dir)}`, { headers: AUTH });
   assert.deepEqual(JSON.parse(r.body).images, ['a.JPG', 'b.jpg', 'c.jpeg', 'd.png', 'e.webp']);
-  assert.equal((await get(`/backgrounds/image?token=tok&folder=${encodeURIComponent(dir)}&name=secret.jpg`)).status, 404);
+  assert.equal((await get(`/backgrounds/image?folder=${encodeURIComponent(dir)}&name=secret.jpg`, { headers: AUTH })).status, 404);
 });
 
 test('route: the folder is read on every request, and no folder is a 404 that says how to set one', async () => {
   current = '';
   try {
-    const r = await get('/backgrounds/list?token=tok');
+    const r = await get('/backgrounds/list', { headers: AUTH });
     assert.equal(r.status, 404);
     assert.match(JSON.parse(r.body).error, /backgrounds\.folder/);
   } finally { current = folder; }
 });
 
 test('route: only GET', async () => {
-  assert.equal((await get('/backgrounds/list?token=tok', { method: 'POST' })).status, 405);
+  assert.equal((await get('/backgrounds/list', { method: 'POST', headers: AUTH })).status, 405);
 });
 
 test('route: the wallpaper engine page (file://, origin null) may read the list; other origins get no cors header', async () => {
-  assert.equal((await get('/backgrounds/list?token=tok', { headers: { origin: 'null' } })).headers['access-control-allow-origin'], 'null');
-  assert.equal((await get('/backgrounds/list?token=tok', { headers: { origin: 'https://evil.example' } })).headers['access-control-allow-origin'], undefined);
+  assert.equal((await get('/backgrounds/list', { headers: { ...AUTH, origin: 'null' } })).headers['access-control-allow-origin'], 'null');
+  assert.equal((await get('/backgrounds/list', { headers: { ...AUTH, origin: 'https://evil.example' } })).headers['access-control-allow-origin'], undefined);
 });

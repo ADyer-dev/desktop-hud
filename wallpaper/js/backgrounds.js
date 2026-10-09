@@ -6,8 +6,10 @@
  *
  * The companion lists the folder (/backgrounds/list) and serves one picture at a time
  * (/backgrounds/image?name=); it reads the folder from the saved settings itself, so the page
- * only ever names a file. Two stacked <img> elements do the work: the front one shows, the back
- * one holds the single preloaded next picture, and they swap on each change, so memory stays at
+ * only ever names a file. The token goes in a request header (HUD.companionFetch), never in a
+ * url, so each picture is fetched and shown through an object url that is revoked when the
+ * image is cleared or takes another picture. Two stacked <img> elements do the work: the front
+ * one shows, the back one holds the single preloaded next picture, and they swap on each change, so memory stays at
  * two pictures however long it runs. Shuffling pauses while the page is hidden (desktop mode
  * hides the view while a window covers the monitor, the session is locked or the display is off).
  *
@@ -700,15 +702,44 @@ HUD.backgrounds = (function () {
       tone(true);
     });
 
+    // the newest load per image element; an older one that finishes later leaves the element alone
+    const loads = new WeakMap();
     /**
-     * Loads a picture into an image element and waits until it can be drawn.
+     * Empties an image element and revokes the object url it showed.
+     *
+     * @param {HTMLImageElement} img - the element
+     * @returns {void}
+     */
+    const release = (img) => {
+      const old = img.getAttribute('src');
+      img.removeAttribute('src');
+      delete img.dataset.name;
+      if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
+    };
+    /**
+     * Fetches a picture with the token header, shows it in an image element through an object
+     * url and waits until it can be drawn; the url it replaces is revoked.
      *
      * @param {HTMLImageElement} img - the element
      * @param {string} name - picture name
-     * @returns {Promise<boolean>} false when it fails to load or decode
+     * @returns {Promise<boolean>} false when it fails to fetch, load or decode, or when a later
+     *   load into the same element started first
+     * @remarks only the newest load per element may set its picture, as a second src would
+     *   before: a slower, older fetch answers false instead of replacing the newer picture
      */
-    const load = (img, name) => {
-      img.src = HUD.companionUrl('/backgrounds/image', { name });
+    const load = async (img, name) => {
+      const seq = (loads.get(img) || 0) + 1;
+      loads.set(img, seq);
+      let blob;
+      try {
+        const r = await HUD.companionFetch('/backgrounds/image', { name }, { cache: 'no-store' });
+        if (!r.ok) return false;
+        blob = await r.blob();
+      } catch { return false; }
+      if (loads.get(img) !== seq) return false;
+      release(img);
+      img.src = URL.createObjectURL(blob);
+      img.dataset.name = name;
       return img.decode().then(() => true, () => false);
     };
     /**
@@ -751,7 +782,7 @@ HUD.backgrounds = (function () {
        * @throws {Error} when the companion refuses (no folder, missing folder) or is offline
        */
       async list() {
-        const r = await fetch(HUD.companionUrl('/backgrounds/list'), { cache: 'no-store' });
+        const r = await HUD.companionFetch('/backgrounds/list', {}, { cache: 'no-store' });
         const j = await r.json().catch(() => ({}));
         if (!r.ok) {
           const reason = typeof j.error === 'string' && j.error ? j.error : `the companion answered ${r.status}`;
@@ -802,7 +833,7 @@ HUD.backgrounds = (function () {
       clear() {
         preloading = null;
         box.classList.remove('on');
-        for (const img of imgs) { img.classList.remove('front'); img.removeAttribute('src'); }
+        for (const img of imgs) { img.classList.remove('front'); loads.set(img, (loads.get(img) || 0) + 1); release(img); }
         grid = null;
         shown = null;
         tone(false);

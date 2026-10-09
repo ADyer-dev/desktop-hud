@@ -32,8 +32,6 @@ HUD.widgets = (function () {
     notifications: 'M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z M10 20.5a2 2 0 0 0 4 0',
     todo: 'M10 6.5h10 M10 12h10 M10 17.5h10 M4 6.5l1.3 1.3L7.8 5.3 M4 12l1.3 1.3 2.5-2.5 M4 17.5l1.3 1.3 2.5-2.5',
     media: 'M9 17.5V5.5l11-2v12 M9 17.5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0z M20 15.5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0z',
-    pulse: 'M3 12h4l2.5-6 5 12 2.5-6h4',
-    decide: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M9.6 9.4a2.5 2.5 0 1 1 3.4 2.4c-.6.3-1 .8-1 1.5v.6 M12 16.8v.2',
   };
   // the shipped widgets; a widget's own file adds settings, a status or a minimize of its own
   const BUILTIN = {
@@ -43,8 +41,6 @@ HUD.widgets = (function () {
     notifications: { title: 'Notifications' },
     todo: { title: 'Todo & notes' },
     media: { title: 'Now playing' },
-    pulse: { title: 'Pulse' },
-    decide: { title: 'Waiting on you' },
   };
   const STATES = new Set(['ok', 'warn', 'off']);
 
@@ -137,7 +133,7 @@ HUD.widgets = (function () {
    * @param {string} name - the window's data-win
    * @returns {WidgetDef|null} null for the settings cog and for a name with neither a window nor a registration
    * @example
-   * HUD.widgets.get('pulse').title; // 'Pulse'
+   * HUD.widgets.get('todo').title; // 'Todo & notes'
    */
   function get(name) {
     if (typeof name !== 'string' || NOT_WIDGETS.has(name)) return null;
@@ -234,7 +230,7 @@ HUD.widgets = (function () {
    * @param {boolean} [on] - true minimizes, false restores; toggles when left out
    * @returns {void}
    * @example
-   * HUD.widgets.minimize('pulse', true);
+   * HUD.widgets.minimize('todo', true);
    */
   function minimize(name, on = !isMinimized(name)) {
     const d = get(name);
@@ -304,7 +300,7 @@ HUD.widgets = (function () {
    */
   async function configCall(section, init) {
     let r;
-    try { r = await fetch(HUD.companionUrl(`/widget-config/${encodeURIComponent(section)}`), { ...init, cache: 'no-store' }); } catch {
+    try { r = await HUD.companionFetch(`/widget-config/${encodeURIComponent(section)}`, {}, { ...init, cache: 'no-store' }); } catch {
       throw new Error('companion offline: start it with start-companion.vbs');
     }
     const body = await r.json().catch(() => ({}));
@@ -409,7 +405,7 @@ HUD.widgets = (function () {
    * @param {boolean} [byKeyboard] - true selects the first item, so arrows and Enter work at once
    * @returns {void}
    * @example
-   * HUD.widgets.openMenu('pulse', 400, 300);
+   * HUD.widgets.openMenu('todo', 400, 300);
    */
   function openMenu(name, x, y, byKeyboard = false) {
     const d = get(name);

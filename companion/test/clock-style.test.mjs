@@ -16,11 +16,12 @@ before(async () => {
        *
        * @param {URL} url - the request url
        * @param {import('node:http').ServerResponse} res - the response
+       * @param {import('node:http').IncomingMessage} req - the request; the token comes in its header, never the url
        * @returns {void}
        */
-      '/fonts/list': (url, res) => {
+      '/fonts/list': (url, res, req) => {
         fontCalls++;
-        res.writeHead(url.searchParams.get('token') === 'harness' ? 200 : 403, { 'content-type': 'application/json' });
+        res.writeHead(req.headers['x-hud-token'] === 'harness' && !url.searchParams.has('token') ? 200 : 403, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ families: FONTS }));
       },
     },

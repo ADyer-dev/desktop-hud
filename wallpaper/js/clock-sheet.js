@@ -151,7 +151,7 @@ HUD.clockSheet = (function () {
    */
   async function fetchFonts() {
     let r;
-    try { r = await fetch(HUD.companionUrl('/fonts/list'), { cache: 'no-store' }); } catch {
+    try { r = await HUD.companionFetch('/fonts/list', {}, { cache: 'no-store' }); } catch {
       throw new Error('the companion is offline; start it with start-companion.vbs');
     }
     if (r.status === 404) throw new Error('restart the companion to list them');

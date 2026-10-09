@@ -39,7 +39,7 @@ test('every window but the settings cog is a registered widget with a title and 
   }));
   assert.deepEqual(r.defs.map((d) => d.name).filter((n) => r.wins.includes(n)).sort(), r.wins);
   for (const d of r.defs) assert.ok(d.title && d.icon, JSON.stringify(d));
-  for (const n of ['pulse', 'decide']) assert.ok(r.defs.some((d) => d.name === n), `${n} is registered`);
+  for (const n of ['todo', 'wallpaper']) assert.ok(r.defs.some((d) => d.name === n), `${n} is registered`);
   assert.equal(await hud.evaluate(() => HUD.widgets.get('settings')), null, 'the cog is the settings opener, not a widget');
 });
 
@@ -57,20 +57,20 @@ test('a window nobody registered still gets a widget, titled from its bar', asyn
 });
 
 test('a right-click on a widget opens its menu and never the desktop menu', async () => {
-  await hud.rightClick('#w-pulse .win-body');
-  assert.deepEqual(await menu(), { widget: 'pulse', items: ['Settings\u2026', 'Minimize', 'Reset position', 'Hide widget'] });
+  await hud.rightClick('#w-todo .win-body');
+  assert.deepEqual(await menu(), { widget: 'todo', items: ['Settings\u2026', 'Minimize', 'Reset position', 'Hide widget'] });
   assert.deepEqual(await hud.evaluate(() => window.__posted), []);
 });
 
 test('a right-click on empty space still asks for the desktop menu, and closes a widget menu', async () => {
-  await hud.rightClick('#w-pulse .win-body');
+  await hud.rightClick('#w-todo .win-body');
   await hud.rightClick({ x: 960, y: 700 });
   assert.equal(await menu(), null);
   assert.equal(await hud.evaluate(() => window.__posted.length), 1);
 });
 
 test('a right-click on the menu itself is not empty space', async () => {
-  await hud.rightClick('#w-pulse .win-body');
+  await hud.rightClick('#w-todo .win-body');
   await hud.rightClick('#widget-menu [role=menuitem]');
   assert.deepEqual(await hud.evaluate(() => window.__posted), []);
 });
@@ -121,20 +121,20 @@ test('relayed keys (wallpaper engine): Shift+F10 opens the menu, arrows and Ente
 });
 
 test('Minimize turns a widget into a round button; a click on it restores; the layout keeps the state', async () => {
-  await hud.rightClick('#w-pulse .win-body');
+  await hud.rightClick('#w-todo .win-body');
   await hud.click('#widget-menu [data-action=minimize]');
   const r = await hud.evaluate(() => {
-    const w = document.querySelector('#w-pulse'), b = w.querySelector('.win-min-icon').getBoundingClientRect();
+    const w = document.querySelector('#w-todo'), b = w.querySelector('.win-min-icon').getBoundingClientRect();
     return { min: w.classList.contains('minimized'), w: Math.round(b.width), h: Math.round(b.height), round: getComputedStyle(w.querySelector('.win-min-icon')).borderRadius };
   });
   assert.deepEqual(r, { min: true, w: 34, h: 34, round: '50%' });
-  assert.equal(savedLayout()._min.pulse, true);
-  await hud.rightClick('#w-pulse .win-min-icon');
+  assert.equal(savedLayout()._min.todo, true);
+  await hud.rightClick('#w-todo .win-min-icon');
   assert.ok((await menu()).items.includes('Restore'), 'a minimized widget offers Restore');
   await hud.press('Escape', { vk: 27 });
-  await hud.click('#w-pulse .win-min-icon');
-  assert.equal(await hud.evaluate(() => document.querySelector('#w-pulse').classList.contains('minimized')), false);
-  assert.ok(!savedLayout()._min.pulse);
+  await hud.click('#w-todo .win-min-icon');
+  assert.equal(await hud.evaluate(() => document.querySelector('#w-todo').classList.contains('minimized')), false);
+  assert.ok(!savedLayout()._min.todo);
 });
 
 test('the bar\'s minimize button minimizes a framed widget; the clock minimizes from its hover button', async () => {
@@ -166,13 +166,13 @@ test('notifications minimizes to its own bell, not a second button', async () =>
 });
 
 test('Reset position puts a moved widget back at its default spot', async () => {
-  const before = await hud.evaluate(() => document.querySelector('#w-pulse').getBoundingClientRect().top);
-  await hud.push({ t: 'store', key: 'layout', value: { ...(savedLayout() || { _v: 4 }), pulse: { x: 0.4, y: 0.4, w: 0.2, h: 0.25 } } });
-  assert.notEqual(await hud.evaluate(() => document.querySelector('#w-pulse').getBoundingClientRect().top), before);
-  await hud.rightClick('#w-pulse .win-body');
+  const before = await hud.evaluate(() => document.querySelector('#w-todo').getBoundingClientRect().top);
+  await hud.push({ t: 'store', key: 'layout', value: { ...(savedLayout() || { _v: 4 }), todo: { x: 0.4, y: 0.4, w: 0.2, h: 0.25 } } });
+  assert.notEqual(await hud.evaluate(() => document.querySelector('#w-todo').getBoundingClientRect().top), before);
+  await hud.rightClick('#w-todo .win-body');
   await hud.click('#widget-menu [data-action=reset]');
-  assert.equal(savedLayout().pulse, undefined);
-  assert.equal(await hud.evaluate(() => document.querySelector('#w-pulse').getBoundingClientRect().top), before);
+  assert.equal(savedLayout().todo, undefined);
+  assert.equal(await hud.evaluate(() => document.querySelector('#w-todo').getBoundingClientRect().top), before);
 });
 
 test('Hide widget hides it, says so in a toast, and Undo brings it back', async () => {
@@ -219,17 +219,17 @@ test('relayed Esc closes the sheet', async () => {
   assert.equal(await hud.evaluate(() => document.querySelector('#widget-sheet').classList.contains('hidden')), true);
 });
 
-test('every widget\'s sheet has a status line: pulse says airhub is offline', async () => {
-  await hud.evaluate(() => HUD.widgets.openSheet('pulse'));
+test('every widget\'s sheet has a status line', async () => {
+  await hud.evaluate(() => HUD.widgets.openSheet('notifications'));
   const s = await hud.evaluate(() => ({ state: document.querySelector('#widget-sheet .sheet-status').dataset.state, text: document.querySelector('#widget-sheet .sheet-status-text').textContent }));
-  assert.equal(s.state, 'warn');
-  assert.match(s.text, /airhub/i);
+  assert.ok(['ok', 'warn', 'off'].includes(s.state), s.state);
+  assert.ok(s.text.trim().length > 0, 'the status line has text');
 });
 
 test('the global settings panel leaves the clock settings to its sheet and links to every widget sheet', async () => {
   await hud.evaluate(() => HUD.settingsPanel.open());
   assert.equal(await hud.evaluate(() => !!document.querySelector('#settings .settings-row[data-key=clock_24h]')), false);
-  assert.equal(await hud.evaluate(() => !!document.querySelector('#settings .settings-row[data-key=show_pulse] .settings-sheet-btn')), true);
+  assert.equal(await hud.evaluate(() => !!document.querySelector('#settings .settings-row[data-key=show_todo] .settings-sheet-btn')), true);
   await hud.evaluate(() => document.querySelector('#settings .settings-row[data-key=show_clock]').scrollIntoView({ block: 'center' }));
   await hud.click('#settings .settings-row[data-key=show_clock] .settings-sheet-btn');
   assert.equal(await hud.evaluate(() => document.querySelector('#settings').classList.contains('hidden')), true);
@@ -252,7 +252,7 @@ test('readConfig / writeConfig talk to the companion\'s /widget-config route wit
         let body = '';
         req.on('data', (c) => { body += c; });
         req.on('end', () => {
-          seen.push({ method: req.method, token: url.searchParams.get('token'), type: req.headers['content-type'] || '', body });
+          seen.push({ method: req.method, token: req.headers['x-hud-token'], urlToken: url.searchParams.get('token'), type: req.headers['content-type'] || '', body });
           res.writeHead(200, { 'content-type': 'application/json' });
           res.end(JSON.stringify({ section: 'calendar', values: { icsUrls: { set: true }, refreshMinutes: 10 } }));
         });
@@ -271,7 +271,8 @@ test('readConfig / writeConfig talk to the companion\'s /widget-config route wit
     assert.deepEqual(await other.evaluate(() => HUD.widgets.readConfig('calendar')), { icsUrls: { set: true }, refreshMinutes: 10 });
     await other.evaluate(() => HUD.widgets.writeConfig('calendar', { refreshMinutes: 20 }));
     assert.deepEqual(seen.map((s) => s.method), ['GET', 'PUT']);
-    assert.equal(seen[1].token, 'harness');
+    assert.deepEqual(seen.map((s) => s.token), ['harness', 'harness']);
+    assert.deepEqual(seen.map((s) => s.urlToken), [null, null], 'the token never sits in the url');
     assert.match(seen[1].type, /application\/json/);
     assert.deepEqual(JSON.parse(seen[1].body), { refreshMinutes: 20 });
     assert.equal(await other.evaluate(() => HUD.widgets.writeConfig('github', { token: 5 }).then(() => 'ok', (e) => e.message)), 'token must be a string');

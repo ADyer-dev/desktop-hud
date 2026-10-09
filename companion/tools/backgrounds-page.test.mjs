@@ -393,3 +393,21 @@ test('index.html has the wallpaper widget; its script loads after widgets.js; la
   assert.ok(tag < html.indexOf('<script src="js/main.js"></script>'), 'before main.js');
   assert.match(read('js', 'main.js'), /HUD\.wallpaperWidget\.start\(\);/);
 });
+
+test('no background url carries the token: the page fetches with the token header and shows object urls', () => {
+  const page = read('js', 'backgrounds.js');
+  assert.doesNotMatch(page, /companionUrl\(/, 'backgrounds.js builds no token url');
+  assert.match(page, /HUD\.companionFetch\('\/backgrounds\/list'/);
+  assert.match(page, /HUD\.companionFetch\('\/backgrounds\/image'/);
+  assert.match(page, /URL\.createObjectURL/);
+  assert.match(page, /URL\.revokeObjectURL/);
+  assert.match(read('js', 'core.js'), /'x-hud-token': TOKEN/, 'companionFetch sends the token as a header');
+});
+
+test('no page script puts the companion token in a url: the fonts and widget-config callers use the token header', () => {
+  for (const f of fs.readdirSync(JS).filter((n) => n.endsWith('.js'))) {
+    assert.doesNotMatch(read('js', f), /companionUrl|[?&]token=|\{\s*token:\s*TOKEN/, f);
+  }
+  assert.match(read('js', 'clock-sheet.js'), /HUD\.companionFetch\('\/fonts\/list'/);
+  assert.match(read('js', 'widgets.js'), /HUD\.companionFetch\(`\/widget-config\//);
+});

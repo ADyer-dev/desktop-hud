@@ -1,4 +1,5 @@
-// installed font families for the clock's font picker (issue #26): GET /fonts/list?token=.
+// installed font families for the clock's font picker (issue #26): GET /fonts/list, with the
+// companion token in the x-hud-token header (never in the url).
 //
 // the names come from each font file's own name table (ttf, otf, ttc/otc collections), read
 // with a few small reads per file instead of the whole file (a cjk font is 20 MB). a file that
@@ -6,6 +7,7 @@
 // registry: only C:/Windows/Fonts and the per-user fonts folder are read, and only names leave.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { sendJson, corsHeaders, answerPreflight, headerTokenOk } from './http-auth.js';
 
 const FONT_EXT = /\.(ttf|otf|ttc|otc)$/i;
 const HEAD_BYTES = 64 * 1024;         // a collection header and every table directory fit in this
@@ -238,20 +240,6 @@ export function systemFontDirs(env) {
 }
 
 /**
- * Sends a JSON answer.
- *
- * @param {import('node:http').ServerResponse} res - the response
- * @param {number} status - http status
- * @param {object} body - the JSON body
- * @param {Record<string, string>} headers - extra headers (cors)
- * @returns {void}
- */
-function sendJson(res, status, body, headers) {
-  res.writeHead(status, { ...headers, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-  res.end(JSON.stringify(body));
-}
-
-/**
  * Builds the http handler for GET /fonts/list: `{ families: string[] }`, cached for 10 minutes.
  *
  * @param {{tokenOk: (token: unknown) => boolean, dirs: () => string[], origins: Set<string>, log?: (msg: string) => void}} o -
@@ -276,10 +264,11 @@ export function createFontsRoute({ tokenOk, dirs, origins, log = () => {} }) {
   return (req, res) => {
     const url = new URL(req.url, 'http://x');
     if (url.pathname !== '/fonts/list') return false;
-    const origin = req.headers.origin;
-    const cors = typeof origin === 'string' && origins.has(origin) ? { 'access-control-allow-origin': origin, vary: 'origin' } : {};
-    if (req.method !== 'GET') { sendJson(res, 405, { error: 'use GET' }, { ...cors, allow: 'GET' }); return true; }
-    if (!tokenOk(url.searchParams.get('token'))) { sendJson(res, 403, { error: 'bad token' }, cors); return true; }
+    const cors = corsHeaders(req, origins);
+    // cors preflight for the token header: only the listed page origins get an allow answer
+    if (req.method === 'OPTIONS') { answerPreflight(res, cors, 'GET'); return true; }
+    if (req.method !== 'GET') { sendJson(res, 405, { error: 'use GET' }, { ...cors, allow: 'GET, OPTIONS' }); return true; }
+    if (!headerTokenOk(req, res, tokenOk, cors)) return true;
     if (!cached || Date.now() - cachedAt > CACHE_MS) {
       cachedAt = Date.now();
       cached = Promise.resolve().then(/** @returns {Promise<string[]>} the folders' families */ () => listFontFamilies(dirs()));

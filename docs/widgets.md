@@ -35,7 +35,7 @@ HUD.widgets.register('clock', {
 | `minimize(on)` + `minimized()` | `HUD.windows` round button | Use these when a widget collapses its own way. Notifications collapses to its bell, so it gets no second button. |
 | `showKey` | `show_<name>` | The setting that `Hide widget` turns off. |
 
-You can call `register` again: each call merges over the earlier ones. A window with no registration still gets a widget, and its title comes from its bar. `BUILTIN` in `widgets.js` names the shipped widgets, `decide` included.
+You can call `register` again: each call merges over the earlier ones. A window with no registration still gets a widget, and its title comes from its bar. `BUILTIN` in `widgets.js` names the shipped widgets.
 
 ## Settings entries
 
@@ -44,8 +44,6 @@ You can call `register` again: each call merges over the earlier ones. A window 
 - **An object** is a HUD-only setting, with the same shape as a `SCHEMA` entry (`{ key, text, type, value, ... }`). The registry defines its default. A Wallpaper Engine property never uses an object entry.
 
 Both kinds save through `HUD.settings` (the companion store), in the same way as the global panel.
-
-The companion reads 1 sheet setting itself: `decide_refresh_minutes` (Waiting on you) sets how often it polls airhub, 1 to 60 minutes. It applies a change at once (`pollMinutesFrom` in `companion/src/decide.js`).
 
 ## Other calls
 
@@ -91,9 +89,11 @@ HUD.toast('Could not save', { kind: 'error', reason: 'companion offline' });
 Some values live in `companion/config.json`, not in the store, for example calendar ICS URLs and the GitHub token. For these values:
 
 ```
-GET /widget-config/<section>?token=<companion token>
-PUT /widget-config/<section>?token=<companion token>   (content-type: application/json, body = fields to change)
+GET /widget-config/<section>
+PUT /widget-config/<section>   (content-type: application/json, body = fields to change)
 ```
+
+Send the companion token in the `x-hud-token` header (the page's `HUD.companionFetch` does this). A token in the URL is refused with 403.
 
 Both calls return `{ section, values }`.
 
@@ -108,12 +108,12 @@ Both calls return `{ section, values }`.
 `calendar.sources` is the list that the calendar sheet edits: `[{ id, name, color, enabled, url }]`. Code: `companion/src/calendar-sources.js`.
 
 - **The address is a secret.** A GET shows each `url` as `{ set: true | false }`. In a PUT, a `url` of `{ set: true }`, or no `url`, keeps the stored address of the source with that `id`. A new address is a string (`http`, `https` or `webcal`). A source that the PUT leaves out is removed. A new source has no `id`; the companion gives it one.
-- **Migration.** Before the first save, `sources` reads as the old `icsUrls` list (ids `cal-1`, `cal-2`, ...). The first save of `sources` stores them and empties `icsUrls`.
+- **Migration.** Before the first save, `sources` reads as the old `icsUrls` list (ids `cal-1`, `cal-2`, ...). Every save of `sources` stores them and rewrites `icsUrls` as their addresses, so code that reads only `icsUrls` still finds every calendar.
 - **Test.** The sheet sends `{ t: 'cal.test', id }` for a saved source, or `{ t: 'cal.test', url }` for a typed address. The reply `cal.tested` is `{ ok: true, count }` or `{ ok: false, error }`. The error is plain language and never contains the address.
 - **Status.** The state message has `calendarStatus` (`{ total, enabled, lastSync, syncing, errors: [{ id, name, error }] }`). The companion sends `{ t: 'calendar.status', status }` after each sync and each config change.
 - **Errors are JSON.** An error response is `{ error }` with status 400, 403, 404, 405, 413, 415 or 500. The error text names fields, never values.
 
-`GET /fonts/list?token=<companion token>` returns `{ families }`: the font family names installed in `C:/Windows/Fonts` and the per-user fonts folder, read from each font file's name table. The clock's font picker uses it. The companion caches the list for 10 minutes.
+`GET /fonts/list` (token in the `x-hud-token` header) returns `{ families }`: the font family names installed in `C:/Windows/Fonts` and the per-user fonts folder, read from each font file's name table. The clock's font picker uses it. The companion caches the list for 10 minutes.
 
 To add a section, add an entry to `SECTIONS`. Mark a field `secret: true` if a stranger could use its value. The companion applies `calendar` and `github` changes immediately. After a `github` change, it sends `{ t: 'gh.configured', on }` to every wallpaper. It applies other sections at the next restart.
 

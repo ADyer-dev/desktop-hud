@@ -9,6 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { SECTIONS, WidgetConfigError, maskSection, applyPatch, readSection, writeSection, createWidgetConfigRoute } from './widget-config.js';
+import { TOKEN_HEADER } from './http-auth.js';
+import { effectiveSources } from './calendar-sources.js';
 
 const ICS = 'https://calendar.google.com/calendar/ical/me%40example.com/private-SECRETVALUE123/basic.ics';
 const GH = 'github_pat_SECRETTOKEN456';
@@ -135,6 +137,18 @@ function call(p, o = {}) {
   });
 }
 
+/** The token header every allowed request carries. */
+const AUTH = { [TOKEN_HEADER]: 'tok' };
+
+/**
+ * Sends a request to the test server with the right token in its header.
+ *
+ * @param {string} p - path and query
+ * @param {{method?: string, headers?: Record<string, string>, body?: string}} [o] - request options; its headers are kept
+ * @returns {Promise<{status: number, headers: http.IncomingHttpHeaders, text: string}>} the response
+ */
+const authed = (p, o = {}) => call(p, { ...o, headers: { ...AUTH, ...(o.headers || {}) } });
+
 /**
  * Sends a json PUT with the right token.
  *
@@ -142,38 +156,47 @@ function call(p, o = {}) {
  * @param {unknown} body - the json body
  * @returns {Promise<{status: number, headers: http.IncomingHttpHeaders, text: string}>} the response
  */
-const put = (section, body) => call(`/widget-config/${section}?token=tok`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+const put = (section, body) => authed(`/widget-config/${section}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
 test('route: other paths are left to the static server', async () => {
   assert.equal((await call('/index.html')).status, 418);
 });
 
 test('route: a missing or wrong token is 403 for GET and PUT', async () => {
-  for (const p of ['/widget-config/calendar', '/widget-config/calendar?token=bad']) {
-    assert.equal((await call(p)).status, 403, p);
-    assert.equal((await call(p, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 403, p);
+  for (const headers of [{}, { [TOKEN_HEADER]: 'bad' }]) {
+    assert.equal((await call('/widget-config/calendar', { headers })).status, 403);
+    assert.equal((await call('/widget-config/calendar', { method: 'PUT', headers: { ...headers, 'content-type': 'application/json' }, body: '{}' })).status, 403);
   }
+});
+
+test('route: the token is read from its header only; a token in the url is refused', async () => {
+  for (const method of ['GET', 'PUT']) {
+    const r = await call('/widget-config/calendar?token=tok', { method, headers: { 'content-type': 'application/json' }, body: method === 'PUT' ? '{}' : undefined });
+    assert.equal(r.status, 403, method);
+    assert.match(JSON.parse(r.text).error, new RegExp(TOKEN_HEADER), method);
+  }
+  assert.equal((await authed('/widget-config/calendar')).status, 200);
 });
 
 test('route: GET masks the secrets and never sends them', async () => {
   for (const section of ['calendar', 'github']) {
-    const r = await call(`/widget-config/${section}?token=tok`);
+    const r = await authed(`/widget-config/${section}`);
     assert.equal(r.status, 200);
     assert.equal(r.headers['cache-control'], 'no-store');
     assert.ok(!r.text.includes('SECRET'), `${section} leaked a secret: ${r.text}`);
   }
-  const cal = JSON.parse((await call('/widget-config/calendar?token=tok')).text);
+  const cal = JSON.parse((await authed('/widget-config/calendar')).text);
   assert.deepEqual(cal.values.icsUrls, { set: true });
   assert.equal(cal.values.refreshMinutes, 10);
-  const gh = JSON.parse((await call('/widget-config/github?token=tok')).text);
+  const gh = JSON.parse((await authed('/widget-config/github')).text);
   assert.deepEqual(gh.values.token, { set: true });
   assert.deepEqual(gh.values.repos, ['me/a']);
 });
 
 test('route: an unknown section is 404, the companion token is not a section', async () => {
-  assert.equal((await call('/widget-config/token?token=tok')).status, 404);
-  assert.equal((await call('/widget-config/nope?token=tok')).status, 404);
-  assert.equal((await call('/widget-config/?token=tok')).status, 404);
+  assert.equal((await authed('/widget-config/token')).status, 404);
+  assert.equal((await authed('/widget-config/nope')).status, 404);
+  assert.equal((await authed('/widget-config/')).status, 404);
 });
 
 test('route: a PUT without the secret field keeps the stored secret', async () => {
@@ -188,7 +211,7 @@ test('route: a PUT without the secret field keeps the stored secret', async () =
 });
 
 test('route: a PUT with a new secret stores it and the reply only says it is set', async () => {
-  const fresh = 'github_pat_NEWSECRET789';
+  const fresh = 'github_pat_NEWSECRET789abcdefghijklmnop';
   const r = await put('github', { token: fresh });
   assert.equal(r.status, 200);
   assert.ok(!r.text.includes('NEWSECRET'), r.text);
@@ -208,16 +231,16 @@ test('route: a bad value is a 400 json error that does not echo the value', asyn
 });
 
 test('route: a body that is not json is 400, a wrong content type is 415, a huge body is 413', async () => {
-  assert.equal((await call('/widget-config/calendar?token=tok', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: '{nope' })).status, 400);
-  assert.equal((await call('/widget-config/calendar?token=tok', { method: 'PUT', headers: { 'content-type': 'text/plain' }, body: '{}' })).status, 415);
+  assert.equal((await authed('/widget-config/calendar', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: '{nope' })).status, 400);
+  assert.equal((await authed('/widget-config/calendar', { method: 'PUT', headers: { 'content-type': 'text/plain' }, body: '{}' })).status, 415);
   const huge = JSON.stringify({ refreshMinutes: 5, pad: 'x'.repeat(100 * 1024) });
-  assert.equal((await call('/widget-config/calendar?token=tok', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: huge })).status, 413);
+  assert.equal((await authed('/widget-config/calendar', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: huge })).status, 413);
 });
 
 // ---------------------------------------------------------------- calendar sources (issue #13)
 
 test('calendar sources: a GET before any save migrates the old icsUrls, addresses masked', async () => {
-  const r = await call('/widget-config/calendar?token=tok');
+  const r = await authed('/widget-config/calendar');
   assert.equal(r.status, 200);
   assert.ok(!r.text.includes('SECRET'), r.text);
   const { sources } = JSON.parse(r.text).values;
@@ -225,14 +248,24 @@ test('calendar sources: a GET before any save migrates the old icsUrls, addresse
   assert.match(sources[0].color, /^#[0-9a-f]{6}$/i);
 });
 
-test('calendar sources: the first save keeps the migrated address, stores sources and empties icsUrls', async () => {
+test('calendar sources: the first save keeps the migrated address, stores sources and keeps icsUrls in step', async () => {
   const r = await put('calendar', { sources: [{ id: 'cal-1', name: 'Personal', color: '#123456', enabled: true, url: { set: true } }] });
   assert.equal(r.status, 200);
   assert.ok(!r.text.includes('SECRET'), r.text);
   const d = disk().calendar;
   assert.deepEqual(d.sources, [{ id: 'cal-1', name: 'Personal', color: '#123456', enabled: true, url: ICS }]);
-  assert.deepEqual(d.icsUrls, [], 'the old list is emptied once its addresses live in sources');
+  assert.deepEqual(d.icsUrls, [ICS], 'icsUrls keeps every address so code that reads only icsUrls still works');
   assert.deepEqual(changes.at(-1), ['calendar', ['sources', 'icsUrls']]);
+  assert.deepEqual(effectiveSources(d).map((s) => s.url), [ICS], 'both lists present: no address is read twice');
+});
+
+test('calendar sources: icsUrls mirrors every saved address, a disabled one too, and empties with the list', async () => {
+  const fresh = 'webcal://p42-caldav.icloud.com/published/2/NEWSECRET';
+  await put('calendar', { sources: [{ id: 'cal-1', url: { set: true } }, { name: 'Off', enabled: false, url: fresh }] });
+  assert.deepEqual(disk().calendar.icsUrls, [ICS, fresh]);
+  await put('calendar', { sources: [] });
+  assert.deepEqual(disk().calendar.icsUrls, []);
+  assert.deepEqual(effectiveSources(disk().calendar), [], 'an emptied list stays empty');
 });
 
 test('calendar sources: a new address is stored, the reply and the log only say it is set', async () => {
@@ -256,8 +289,8 @@ test('calendar sources: a source without an address is a 400 naming the entry; n
 });
 
 test('route: other methods are 405', async () => {
-  assert.equal((await call('/widget-config/calendar?token=tok', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 405);
-  assert.equal((await call('/widget-config/calendar?token=tok', { method: 'DELETE' })).status, 405);
+  assert.equal((await authed('/widget-config/calendar', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 405);
+  assert.equal((await authed('/widget-config/calendar', { method: 'DELETE' })).status, 405);
 });
 
 test('route: the wallpaper engine page (origin null) may call it with a preflight; other origins are refused', async () => {
@@ -265,7 +298,53 @@ test('route: the wallpaper engine page (origin null) may call it with a prefligh
   assert.equal(pre.status, 204);
   assert.equal(pre.headers['access-control-allow-origin'], 'null');
   assert.match(pre.headers['access-control-allow-methods'], /PUT/);
-  assert.equal((await call('/widget-config/calendar?token=tok', { headers: { origin: 'null' } })).headers['access-control-allow-origin'], 'null');
+  assert.match(pre.headers['access-control-allow-methods'], /GET/);
+  assert.match(pre.headers['access-control-allow-headers'], new RegExp(TOKEN_HEADER, 'i'));
+  assert.match(pre.headers['access-control-allow-headers'], /content-type/i);
+  assert.equal((await authed('/widget-config/calendar', { headers: { origin: 'null' } })).headers['access-control-allow-origin'], 'null');
   assert.equal((await call('/widget-config/calendar', { method: 'OPTIONS', headers: { origin: 'https://evil.example' } })).status, 403);
-  assert.equal((await call('/widget-config/calendar?token=tok', { headers: { origin: 'https://evil.example' } })).status, 403);
+  assert.equal((await authed('/widget-config/calendar', { headers: { origin: 'https://evil.example' } })).status, 403);
+});
+
+const GOOD_TOKEN = 'ghp_' + 'A1b2C3d4E5'.repeat(4);
+
+test('applyPatch: a github token must look like one; an empty one clears it; a masked echo keeps it', () => {
+  for (const t of [GOOD_TOKEN, 'github_pat_' + 'x_Y9'.repeat(20), 'gho_' + 'z'.repeat(36)]) {
+    assert.deepEqual(applyPatch(SECTIONS.github, {}, { token: t }).values, { token: t });
+  }
+  assert.deepEqual(applyPatch(SECTIONS.github, {}, { token: `  ${GOOD_TOKEN}${String.fromCharCode(10)}` }).values, { token: GOOD_TOKEN }, 'outer whitespace trimmed');
+  assert.deepEqual(applyPatch(SECTIONS.github, {}, { token: '' }).values, { token: '' });
+  assert.deepEqual(applyPatch(SECTIONS.github, { token: GH }, { token: { set: true } }).changed, []);
+  const bad = ['SECRETVALUE_no_prefix_0123456789abcdef', 'ghp_SECRET', `ghp_SECRET ${'a'.repeat(30)}`, `ghp_SECRET${String.fromCharCode(1)}${'a'.repeat(30)}`, `ghp_SECRET${'a'.repeat(300)}`, 'ghp_SECRET-' + 'a'.repeat(30), ['ghp_x'], 42];
+  for (const t of bad) {
+    assert.throws(() => applyPatch(SECTIONS.github, {}, { token: t }), (e) => e instanceof WidgetConfigError && e.status === 400 && /token/.test(e.message) && !e.message.includes('SECRET'), String(t).slice(0, 20));
+  }
+});
+
+test('applyPatch: repos must be owner/name, are deduplicated and capped', () => {
+  assert.deepEqual(applyPatch(SECTIONS.github, {}, { repos: [' me/a ', 'Me/A', 'org-1/x.y_z', 'me/a'] }).values, { repos: ['me/a', 'org-1/x.y_z'] });
+  assert.deepEqual(applyPatch(SECTIONS.github, {}, { repos: [] }).values, { repos: [] });
+  const bad = [['me'], ['me/a/b'], ['me/../x'], ['-me/a'], ['me/a b'], ['me/'], ['https://github.com/me/a'], [42], 'me/a', Array.from({ length: 101 }, (_, i) => `me/r${i}`)];
+  for (const repos of bad) {
+    assert.throws(() => applyPatch(SECTIONS.github, {}, { repos }), (e) => e instanceof WidgetConfigError && e.status === 400 && /repos/.test(e.message), JSON.stringify(repos).slice(0, 40));
+  }
+});
+
+test('route: an unknown github key is a 400 naming the known fields; nothing is written', async () => {
+  const r = await put('github', { allowAll: true, repos: ['me/z'] });
+  assert.equal(r.status, 400);
+  assert.match(JSON.parse(r.text).error, /allowAll.*token, repos, labels, repoHints/);
+  assert.deepEqual(disk().github.repos, ['me/a']);
+});
+
+test('route: a malformed token is a 400 that never echoes it, and is neither written nor logged', async () => {
+  const before = disk().github.token;
+  const r = await put('github', { token: 'not a token SECRETLEAK' });
+  assert.equal(r.status, 400);
+  assert.match(JSON.parse(r.text).error, /token/);
+  assert.ok(!r.text.includes('SECRETLEAK'), r.text);
+  assert.ok(!logs.join(String.fromCharCode(10)).includes('SECRETLEAK'));
+  assert.equal(disk().github.token, before);
+  const g = await authed('/widget-config/github');
+  assert.ok(!g.text.includes(before), 'the stored token came back on a read');
 });

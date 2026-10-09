@@ -1,8 +1,10 @@
 // Per-widget config api (issue #11): the values a widget's settings sheet edits that live in
 // companion/config.json rather than the store (calendar ics urls, the github token).
 //
-//   GET /widget-config/<section>?token=   -> { section, values }; every secret field is { set: true|false }
-//   PUT /widget-config/<section>?token=   json body of fields to change -> the same masked shape
+//   GET /widget-config/<section>   -> { section, values }; every secret field is { set: true|false }
+//   PUT /widget-config/<section>   json body of fields to change -> the same masked shape
+//
+// both take the companion token in the x-hud-token header; a token in the url is refused.
 //
 // A secret is write-only: it never leaves the companion and never reaches the log. A PUT that
 // leaves a secret out, or sends back the masked { set } object it was given, keeps the stored
@@ -12,12 +14,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { effectiveSources, maskSources, checkSources } from './calendar-sources.js';
+import { effectiveSources, maskSources, checkSources, sourceUrls } from './calendar-sources.js';
+import { validRepo } from './github.js';
+import { sendJson, corsHeaders, answerPreflight, headerTokenOk } from './http-auth.js';
 
 /**
  * @typedef {{type: 'string'|'strings'|'urls'|'number'|'bool'|'map'|'custom', secret?: boolean, min?: number, max?: number,
  *   mask?: (v: unknown) => unknown, check?: (v: unknown, current: unknown) => unknown,
- *   derive?: (section: Record<string, unknown>) => unknown, also?: Record<string, unknown>}} FieldSpec
+ *   derive?: (section: Record<string, unknown>) => unknown,
+ *   also?: Record<string, unknown> | ((value: unknown) => Record<string, unknown>)}} FieldSpec
  *   A 'custom' field brings its own rules: mask (what a page sees; for a field that holds secrets
  *   inside it), check (validates a new value against the stored one; throws an Error whose message
  *   names the field, never a value), derive (its value while config.json has none, from the raw
@@ -38,16 +43,17 @@ export const SECTIONS = {
     icsUrls: { type: 'urls', secret: true }, // google's "secret address in ical format" (before sources)
     refreshMinutes: { type: 'number', min: 1, max: 1440 },
     // the sheet's calendar list (calendar-sources.js): each source's address is a secret. until
-    // the first save it reads as the migrated icsUrls; that save empties icsUrls
+    // the first save it reads as the migrated icsUrls; every save rewrites icsUrls as the list's
+    // addresses, so code that reads only icsUrls still finds every calendar
     sources: {
       type: 'custom', secret: true, mask: maskSources, check: checkSources,
       derive: /** @param {Record<string, unknown>} section - the raw calendar section @returns {unknown} the migrated list */ (section) => effectiveSources(section),
-      also: { icsUrls: [] },
+      also: /** @param {unknown} list - the checked sources @returns {Record<string, unknown>} icsUrls mirrored from them */ (list) => ({ icsUrls: sourceUrls(list) }),
     },
   },
   github: {
-    token: { type: 'string', secret: true },
-    repos: { type: 'strings' },
+    token: { type: 'custom', secret: true, check: checkToken },
+    repos: { type: 'custom', check: checkRepos },
     labels: { type: 'strings' },
     repoHints: { type: 'map' },
   },
@@ -55,6 +61,48 @@ export const SECTIONS = {
 
 const MAX_BODY = 64 * 1024;
 const URL_SCHEMES = new Set(['http:', 'https:', 'webcal:']);
+// github token shapes: classic (ghp_), oauth (gho_), user/server/refresh (ghu_, ghs_, ghr_) and
+// fine-grained (github_pat_); word characters only, so no whitespace or control characters
+const TOKEN_PATTERN = /^(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,251}$/;
+const MAX_REPOS = 100;
+
+/**
+ * Checks a new github token: '' clears it, anything else must look like a github token.
+ *
+ * @param {unknown} v - the new value
+ * @returns {string} the token to store, outer whitespace trimmed
+ * @throws {Error} naming the field and the expected shape, never the value
+ * @remarks Shape only: whether github accepts it is the sheet's Test connection (gh.check).
+ */
+function checkToken(v) {
+  const t = typeof v === 'string' ? v.trim() : null;
+  if (t === '') return '';
+  if (t === null || !TOKEN_PATTERN.test(t)) {
+    throw new Error('token must be a github token (ghp_, gho_, ghu_, ghs_, ghr_ or github_pat_ followed by 20 to 251 letters, digits or _), or empty to clear it');
+  }
+  return t;
+}
+
+/**
+ * Checks a new repo list: owner/name entries, duplicates (any case) dropped, at most MAX_REPOS.
+ *
+ * @param {unknown} v - the new value
+ * @returns {string[]} the trimmed, deduplicated list in its original order
+ * @throws {Error} naming the field and the expected shape, never a value
+ */
+function checkRepos(v) {
+  if (!Array.isArray(v) || v.length > MAX_REPOS) throw new Error(`repos must be a list of at most ${MAX_REPOS} owner/name repos`);
+  const seen = new Set();
+  const out = [];
+  for (const s of v) {
+    const r = typeof s === 'string' ? s.trim() : '';
+    if (!validRepo(r)) throw new Error('repos must hold owner/name entries, for example octo/desktop-hud');
+    if (seen.has(r.toLowerCase())) continue; // github names ignore case
+    seen.add(r.toLowerCase());
+    out.push(r);
+  }
+  return out;
+}
 
 /** A refused or failed widget config request, with the http status to answer it with. */
 export class WidgetConfigError extends Error {
@@ -172,17 +220,17 @@ export function applyPatch(spec, current, patch) {
   for (const [k, v] of Object.entries(patch)) {
     if (!Object.hasOwn(spec, k)) throw new WidgetConfigError(400, `${k} is not a field of this section; known: ${Object.keys(spec).join(', ')}`);
     const f = spec[k];
+    if (f.secret && isObj(v) && 'set' in v) continue; // the masked echo of a GET: keep what is stored
     if (f.check) {
       try { values[k] = f.check(v, isObj(current) ? current[k] : undefined); } catch (e) {
         throw new WidgetConfigError(400, e instanceof Error ? e.message : `${k} is not valid`);
       }
       continue;
     }
-    if (f.secret && isObj(v) && 'set' in v) continue; // the masked echo of a GET: keep what is stored
     values[k] = checkField(k, f, v);
   }
   for (const k of Object.keys(values)) {
-    const also = spec[k].also;
+    const also = typeof spec[k].also === 'function' ? spec[k].also(values[k]) : spec[k].also;
     if (also) for (const [ak, av] of Object.entries(also)) if (!Object.hasOwn(patch, ak)) values[ak] = av;
   }
   return { values, changed: Object.keys(values) };
@@ -257,20 +305,6 @@ export function writeSection(file, name, values) {
 }
 
 /**
- * Writes a json response.
- *
- * @param {import('node:http').ServerResponse} res - the response
- * @param {number} status - http status
- * @param {object} body - json body
- * @param {Record<string, string>} headers - extra headers (cors)
- * @returns {void}
- */
-function sendJson(res, status, body, headers) {
-  res.writeHead(status, { ...headers, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-  res.end(JSON.stringify(body));
-}
-
-/**
  * Reads a request body up to a size limit.
  *
  * @param {import('node:http').IncomingMessage} req - the request
@@ -296,7 +330,7 @@ function readBody(req) {
  *
  * @param {{tokenOk: (token: unknown) => boolean, file: string, origins: Set<string>, defaults: Record<string, unknown>,
  *   sections?: Record<string, SectionSpec>, log?: (msg: string) => void, onChange?: (name: string, fields: string[]) => void}} o -
- *   tokenOk: the companion's constant-time token check (?token=); file: path of config.json;
+ *   tokenOk: the companion's constant-time token check (x-hud-token header); file: path of config.json;
  *   origins: page origins allowed to call it (wallpaper engine's file:// page reports "null");
  *   defaults: config.js DEFAULTS; sections: the allowlist (SECTIONS); log: field names only, never
  *   values; onChange: called after a write with the section and the changed field names
@@ -314,16 +348,12 @@ export function createWidgetConfigRoute({ tokenOk, file, origins, defaults, sect
     // every answer but a PUT that reaches readBody leaves the body unread: drain it, or the
     // client sees a reset instead of the answer
     if (req.method !== 'PUT') req.resume();
-    const origin = req.headers.origin;
-    if (typeof origin === 'string' && !origins.has(origin)) { sendJson(res, 403, { error: 'origin not allowed' }, {}); return true; }
-    const cors = typeof origin === 'string' ? { 'access-control-allow-origin': origin, vary: 'origin' } : {};
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204, { ...cors, 'access-control-allow-methods': 'GET, PUT, OPTIONS', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '600' });
-      res.end();
-      return true;
-    }
-    if (req.method !== 'GET' && req.method !== 'PUT') { sendJson(res, 405, { error: 'use GET or PUT' }, { ...cors, allow: 'GET, PUT' }); return true; }
-    if (!tokenOk(url.searchParams.get('token'))) { sendJson(res, 403, { error: 'bad token' }, cors); return true; }
+    // an unlisted page origin is refused outright, not only on the preflight: a write must not land
+    if (typeof req.headers.origin === 'string' && !origins.has(req.headers.origin)) { sendJson(res, 403, { error: 'origin not allowed' }, {}); return true; }
+    const cors = corsHeaders(req, origins);
+    if (req.method === 'OPTIONS') { answerPreflight(res, cors, 'GET, PUT, OPTIONS', ['content-type']); return true; }
+    if (req.method !== 'GET' && req.method !== 'PUT') { sendJson(res, 405, { error: 'use GET or PUT' }, { ...cors, allow: 'GET, PUT, OPTIONS' }); return true; }
+    if (!headerTokenOk(req, res, tokenOk, cors)) return true;
     const name = m[1];
     const spec = Object.hasOwn(sections, name) ? sections[name] : null;
     if (!spec) { sendJson(res, 404, { error: `no widget config section "${name.slice(0, 40)}"; known: ${Object.keys(sections).join(', ')}` }, cors); return true; }

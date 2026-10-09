@@ -174,6 +174,21 @@ export function effectiveSources(cal) {
 }
 
 /**
+ * Lists every source's address in order, for the old calendar.icsUrls field.
+ *
+ * @param {unknown} list - checked sources (checkSources output)
+ * @returns {string[]} each source's address, a disabled one too; [] when there is no list
+ * @remarks icsUrls is kept in step with sources so code that reads only icsUrls still finds
+ *   every calendar. effectiveSources reads sources whenever it is a list, so no address is read twice.
+ * @example
+ * sourceUrls([{ id: 'a', name: 'A', color: '#000000', enabled: true, url: 'https://...' }]); // ['https://...']
+ */
+export function sourceUrls(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter((s) => isObj(s) && typeof s.url === 'string' && s.url.trim()).map((s) => s.url.trim());
+}
+
+/**
  * Replaces every source's address with { set } for a page to see.
  *
  * @param {unknown} list - sources (effectiveSources output)

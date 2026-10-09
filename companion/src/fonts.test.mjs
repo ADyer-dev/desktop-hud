@@ -1,6 +1,6 @@
 // unit tests for the installed-fonts route (fonts.js, issue #26): family names come from each font
 // file's name table (ttf, otf, ttc), a file that cannot be parsed falls back to its file name,
-// and the route answers GET /fonts/list with the token only.
+// and the route answers GET /fonts/list with the token in its header only.
 //   node --test companion/src/fonts.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { familyNames, familyFromFileName, listFontFamilies, systemFontDirs, createFontsRoute } from './fonts.js';
+import { TOKEN_HEADER } from './http-auth.js';
 
 /**
  * Encodes a string as UTF-16 big endian, the way Windows name records store it.
@@ -156,7 +157,7 @@ test('the real windows fonts folder lists Arial and Segoe UI', { skip: process.p
  * @param {(req: http.IncomingMessage, res: http.ServerResponse) => boolean} route - the handler
  * @param {string} url - the path and query
  * @param {RequestInit} [init] - fetch options
- * @returns {Promise<{status: number, body: Record<string, unknown>|null, cors: string|null}>} the answer
+ * @returns {Promise<{status: number, body: Record<string, unknown>|null, cors: string|null, headers: Headers}>} the answer
  */
 async function call(route, url, init = {}) {
   const server = http.createServer((req, res) => { if (!route(req, res)) res.writeHead(404).end(); });
@@ -164,9 +165,12 @@ async function call(route, url, init = {}) {
   try {
     const r = await fetch(`http://127.0.0.1:${server.address().port}${url}`, init);
     const text = await r.text();
-    return { status: r.status, body: text ? JSON.parse(text) : null, cors: r.headers.get('access-control-allow-origin') };
+    return { status: r.status, body: text ? JSON.parse(text) : null, cors: r.headers.get('access-control-allow-origin'), headers: r.headers };
   } finally { server.close(); }
 }
+
+/** The token header every allowed request carries. */
+const AUTH = { [TOKEN_HEADER]: 'tok' };
 
 test('the route lists families with the token, refuses without it, and leaves other paths alone', async () => {
   let reads = 0;
@@ -175,23 +179,44 @@ test('the route lists families with the token, refuses without it, and leaves ot
     dirs: () => { reads++; return [dir]; },
     origins: new Set(['null']),
   });
-  const ok = await call(route, '/fonts/list?token=tok', { headers: { origin: 'null' } });
+  const ok = await call(route, '/fonts/list', { headers: { ...AUTH, origin: 'null' } });
   assert.equal(ok.status, 200);
   assert.deepEqual(ok.body, { families: ['Broken', 'Inter', 'Pair One', 'Pair Two', 'Plain Sans'] });
   assert.equal(ok.cors, 'null');
-  assert.equal((await call(route, '/fonts/list?token=no')).status, 403);
-  assert.equal((await call(route, '/fonts/list?token=tok', { method: 'POST' })).status, 405);
-  assert.equal((await call(route, '/fonts/other?token=tok')).status, 404);
-  await call(route, '/fonts/list?token=tok');
+  assert.equal((await call(route, '/fonts/list')).status, 403);
+  assert.equal((await call(route, '/fonts/list', { headers: { [TOKEN_HEADER]: 'no' } })).status, 403);
+  assert.equal((await call(route, '/fonts/list', { method: 'POST', headers: AUTH })).status, 405);
+  assert.equal((await call(route, '/fonts/other', { headers: AUTH })).status, 404);
+  await call(route, '/fonts/list', { headers: AUTH });
   assert.equal(reads, 1, 'the list is cached between calls');
 });
 
 test('the route answers a failure as a json 500 without the reason', async () => {
   const logged = [];
   const route = createFontsRoute({ tokenOk: () => true, dirs: () => { throw new Error('C:/secret/path exploded'); }, origins: new Set(), log: (m) => logged.push(m) });
-  const r = await call(route, '/fonts/list?token=x');
+  const r = await call(route, '/fonts/list', { headers: { [TOKEN_HEADER]: 'x' } });
   assert.equal(r.status, 500);
   assert.match(String(r.body.error), /could not list the installed fonts/);
   assert.doesNotMatch(String(r.body.error), /secret/);
   assert.equal(logged.length, 1);
+});
+
+test('the route reads the token from its header only; a token in the url is refused', async () => {
+  const route = createFontsRoute({ tokenOk: (t) => t === 'tok', dirs: () => [dir], origins: new Set(['null']) });
+  const r = await call(route, '/fonts/list?token=tok');
+  assert.equal(r.status, 403);
+  assert.match(String(r.body.error), new RegExp(TOKEN_HEADER));
+});
+
+test('the route answers a cors preflight from the wallpaper engine page; other origins are refused', async () => {
+  const route = createFontsRoute({ tokenOk: (t) => t === 'tok', dirs: () => [dir], origins: new Set(['null']) });
+  const pre = { method: 'OPTIONS', headers: { origin: 'null', 'access-control-request-method': 'GET', 'access-control-request-headers': TOKEN_HEADER } };
+  const r = await call(route, '/fonts/list', pre);
+  assert.equal(r.status, 204);
+  assert.equal(r.cors, 'null');
+  assert.match(String(r.headers.get('access-control-allow-methods')), /GET/);
+  assert.match(String(r.headers.get('access-control-allow-headers')), new RegExp(TOKEN_HEADER, 'i'));
+  const evil = await call(route, '/fonts/list', { ...pre, headers: { ...pre.headers, origin: 'https://evil.example' } });
+  assert.equal(evil.status, 403);
+  assert.equal(evil.cors, null);
 });

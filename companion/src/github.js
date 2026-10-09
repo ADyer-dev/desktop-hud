@@ -29,7 +29,15 @@ export class GitHubError extends Error {
   }
 }
 
-const validRepo = (r) => typeof r === 'string' && REPO_PATTERN.test(r) && !r.includes('..');
+/**
+ * Tells whether a value is a github repo in owner/name form.
+ *
+ * @param {unknown} r - any value
+ * @returns {boolean} true for an owner/name string with github's allowed characters and no ".."
+ * @example
+ * validRepo('octo/desktop-hud'); // true
+ */
+export const validRepo = (r) => typeof r === 'string' && REPO_PATTERN.test(r) && !r.includes('..');
 
 // strips control chars (keeps tab/newline), normalizes line endings, trims
 const cleanText = (text) => String(text ?? '')

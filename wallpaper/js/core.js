@@ -43,16 +43,19 @@ window.HUD = (function () {
   };
 
   /**
-   * Builds an absolute, token-carrying url for one of the companion's http routes.
+   * Fetches one of the companion's http routes with the token in the x-hud-token header, so the
+   * token never sits in a url (urls land in logs, history and caches).
    *
    * @param {string} p - route path, e.g. '/backgrounds/list'
-   * @param {Record<string, string>} [params] - extra query parameters
-   * @returns {string} the url; absolute so it works from wallpaper engine's file:// page too
+   * @param {Record<string, string>} [params] - query parameters; never the token
+   * @param {RequestInit} [init] - extra fetch options; its headers are kept
+   * @returns {Promise<Response>} the response; rejects when the companion is unreachable
    * @example
-   * HUD.companionUrl('/backgrounds/image', { name: 'beach.jpg' });
+   * const r = await HUD.companionFetch('/backgrounds/image', { name: 'beach.jpg' });
    */
-  function companionUrl(p, params = {}) {
-    return `http://127.0.0.1:${PORT}${p}?${new URLSearchParams({ token: TOKEN, ...params })}`;
+  function companionFetch(p, params = {}, init = {}) {
+    const q = new URLSearchParams(params).toString();
+    return fetch(`http://127.0.0.1:${PORT}${p}${q ? `?${q}` : ''}`, { ...init, headers: { ...(init.headers || {}), 'x-hud-token': TOKEN } });
   }
 
   function setStatus(text) {
@@ -204,5 +207,5 @@ window.HUD = (function () {
   // (host-detect.js). the hello message carries it, so the companion can warn about two HUDs
   const host = hudHostKind(location.search, inWallpaperEngine());
 
-  return { $, $$, h, uid, on, send, request, ui, connect, companionUrl, onProps, props, settings, still, isConnected: () => connected, inWallpaperEngine, host };
+  return { $, $$, h, uid, on, send, request, ui, connect, companionFetch, onProps, props, settings, still, isConnected: () => connected, inWallpaperEngine, host };
 })();

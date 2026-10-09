@@ -2,6 +2,9 @@
 // the glass panels. The companion lists that folder and serves one image at a time over http, so
 // an <img> can load it from the desktop host, a browser or wallpaper engine's file:// page alike.
 //
+// the companion token travels in the x-hud-token header, never in a url (urls land in logs,
+// history and caches): the page fetches each picture and shows it through an object url.
+//
 // the folder comes from the saved settings (store.json `settings.background_folder`) or, with no
 // saved value, config.json `backgrounds.folder`; never from the request. a request names one
 // file, and only a plain image file name directly inside that folder is served: no separators,
@@ -10,6 +13,7 @@
 import fs from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import path from 'node:path';
+import { sendJson, corsHeaders, answerPreflight, headerTokenOk } from './http-auth.js';
 
 /** Served extensions and their content types. */
 export const IMAGE_TYPES = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
@@ -123,20 +127,6 @@ export async function resolveImage(folder, name) {
 }
 
 /**
- * Writes a json response.
- *
- * @param {import('node:http').ServerResponse} res - the response
- * @param {number} status - http status
- * @param {object} body - json body
- * @param {Record<string, string>} headers - extra headers (cors)
- * @returns {void}
- */
-function sendJson(res, status, body, headers) {
-  res.writeHead(status, { ...headers, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-  res.end(JSON.stringify(body));
-}
-
-/**
  * Builds the http handler for GET /backgrounds/list and GET /backgrounds/image?name=.
  *
  * @param {{tokenOk: (token: unknown) => boolean, folder: () => string, origins: Set<string>, log?: (msg: string) => void}} o -
@@ -145,8 +135,10 @@ function sendJson(res, status, body, headers) {
  *   engine's file:// page reports "null"); log: where unexpected failures go
  * @returns {(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => boolean}
  *   a handler that answers and returns true for a background path, and returns false otherwise
- * @remarks Both routes need ?token= because an <img> cannot send headers. The list is json; the
- *   image is streamed, so memory stays flat whatever the file size.
+ * @remarks Both routes take the token from the x-hud-token header only, so it never sits in a
+ *   url; the page sends it from fetch and shows the picture through an object url. A cross-origin
+ *   page (wallpaper engine's file://) gets a cors preflight answer for that header. The list is
+ *   json; the image is streamed, so memory stays flat whatever the file size.
  * @example
  * const backgrounds = createBackgroundsRoute({ tokenOk, folder: () => backgroundFolder(store.data.settings, cfg.backgrounds.folder), origins: ALLOWED_ORIGINS, log });
  * http.createServer((req, res) => { if (backgrounds(req, res)) return; ... });
@@ -155,10 +147,11 @@ export function createBackgroundsRoute({ tokenOk, folder, origins, log = () => {
   return (req, res) => {
     const url = new URL(req.url, 'http://x');
     if (url.pathname !== '/backgrounds/list' && url.pathname !== '/backgrounds/image') return false;
-    const origin = req.headers.origin;
-    const cors = typeof origin === 'string' && origins.has(origin) ? { 'access-control-allow-origin': origin, vary: 'origin' } : {};
-    if (req.method !== 'GET') { sendJson(res, 405, { error: 'use GET' }, { ...cors, allow: 'GET' }); return true; }
-    if (!tokenOk(url.searchParams.get('token'))) { sendJson(res, 403, { error: 'bad token' }, cors); return true; }
+    const cors = corsHeaders(req, origins);
+    // cors preflight for the token header: only the listed page origins get an allow answer
+    if (req.method === 'OPTIONS') { answerPreflight(res, cors, 'GET'); return true; }
+    if (req.method !== 'GET') { sendJson(res, 405, { error: 'use GET' }, { ...cors, allow: 'GET, OPTIONS' }); return true; }
+    if (!headerTokenOk(req, res, tokenOk, cors)) return true;
 
     /**
      * Answers a failure: a BackgroundError with its own status, anything else as a logged 500.
