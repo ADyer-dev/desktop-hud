@@ -117,6 +117,33 @@ test('README names install.ps1 -DesktopHost', () => {
   assert.match(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8'), /install\.ps1 -DesktopHost/);
 });
 
+// git-bug backs the issues tab for local-only repos: a pinned release, hash-checked before use
+const GIT_BUG_VER = 'v0.11.0';
+const GIT_BUG_SHA = '74fd5640768176b6a0159b8b8b9c124b8b717327a9cb4b8348b1c8332a3b2c6b';
+
+test('git-bug is pinned to a release and its windows exe sha256', () => {
+  assert.match(install, new RegExp(`\\$GitBugVer\\s*=\\s*'${GIT_BUG_VER.replace(/\./g, '\\.')}'`));
+  assert.match(install, new RegExp(`\\$GitBugSha\\s*=\\s*'${GIT_BUG_SHA}'`));
+  assert.ok(install.includes('https://github.com/git-bug/git-bug/releases/download/$GitBugVer/git-bug_windows_amd64.exe'));
+});
+
+test('git-bug lands in the gitignored runtime folder', () => {
+  assert.match(install, /\$GitBugExe\s*=\s*Join-Path \$Companion 'runtime\\git-bug\\git-bug\.exe'/);
+});
+
+test('git-bug is downloaded to a .part file, hash-checked, and only then moved into place', () => {
+  const at = install.indexOf('if (-not (Test-Path $GitBugExe)) {');
+  assert.ok(at >= 0, 'the download is skipped when git-bug is already installed');
+  const block = blockAt(install, at).body;
+  const download = block.indexOf('Get-BigFile');
+  const hash = block.indexOf('Get-FileHash');
+  const move = block.indexOf('Move-Item');
+  assert.ok(download >= 0 && hash > download && move > hash, 'download, then hash, then move');
+  assert.match(block, /-ne \$GitBugSha/);
+  assert.match(block, /Remove-Item[^\n]*\.part/);
+  assert.match(block, /throw/);
+});
+
 test('stop-companion.ps1 stops HudHost too', () => {
   assert.match(stop, /Get-Process HudHost -ErrorAction SilentlyContinue \| Stop-Process -Force/);
 });
