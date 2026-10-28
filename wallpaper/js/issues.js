@@ -205,6 +205,20 @@ HUD.issues = (function () {
   const showFields = () => configured && (editOpen || !llmAvailable());
   const hasDraft = () => !!(state.title || state.body || state.labels.length);
   const shortRepo = (repo) => String(repo || '').split('/').pop();
+  /**
+   * The issue's own reference: github issues have a number, local (git-bug) issues a hex id.
+   *
+   * @param {{number?: number, id?: string}} it - a filed issue
+   * @returns {string} "#12" or "#92fc429"
+   */
+  const issueRef = (it) => `#${it.number ?? it.id}`;
+  /**
+   * What the companion needs to find a filed issue again: { repo, number } or { repo, id }.
+   *
+   * @param {{repo: string, number?: number, id?: string}} it - a filed issue
+   * @returns {{repo: string, number?: number, id?: string}} the lookup pair
+   */
+  const issueLookup = (it) => (typeof it.id === 'string' && it.number == null ? { repo: it.repo, id: it.id } : { repo: it.repo, number: it.number });
 
   function renderCard() {
     const card = $('#gh-card');
@@ -393,7 +407,7 @@ HUD.issues = (function () {
     title.dispatchEvent(new Event('input', { bubbles: true })); // shrink the auto-grown fields
     note.dispatchEvent(new Event('input', { bubbles: true }));
     saveSoon();
-    status(`Filed ${r.issue.repo}#${r.issue.number}`, 'ok', FILED_NOTICE_MS);
+    status(`Filed ${r.issue.repo}${issueRef(r.issue)}`, 'ok', FILED_NOTICE_MS);
     renderChips();
     editOpen = false;
     renderCard();
@@ -416,8 +430,10 @@ HUD.issues = (function () {
     const list = $('#gh-recent');
     list.textContent = '';
     for (const it of (state.recent || []).slice(0, MAX_RECENT)) {
-      list.append(h('li', { class: 'gh-recent-card no-drag', title: 'Open in browser', onclick: () => HUD.send({ t: 'gh.open', url: it.url }) },
-        h('span', { class: 'ref' }, `${shortRepo(it.repo)}#${it.number}`),
+      // github cards open their page in the browser; local ones open git-bug in their repo
+      const openMsg = it.url ? { t: 'gh.open', url: it.url } : { t: 'gh.open', ...issueLookup(it) };
+      list.append(h('li', { class: 'gh-recent-card no-drag', title: it.url ? 'Open in browser' : 'Open with git-bug', onclick: () => HUD.send(openMsg) },
+        h('span', { class: 'ref' }, `${shortRepo(it.repo)}${issueRef(it)}`),
         h('span', { class: 'name' }, it.title),
         (it.labels || []).length ? h('span', { class: 'labels' }, it.labels.map((name) => h('span', { class: 'gh-chip' }, name))) : null,
         it.at ? h('span', { class: 'when' }, ago(it.at)) : null));
@@ -431,14 +447,14 @@ HUD.issues = (function () {
   // left alone; a stale card beats a vanished one. run at connect, when the tab is looked at
   // (at most once a minute) and on a timer while the list is on screen. `force` skips the gap
   let pruning = false, prunedAt = 0;
-  const issueKey = (it) => `${it.repo}#${it.number}`;
+  const issueKey = (it) => `${it.repo}${issueRef(it)}`;
   async function pruneResolved(force) {
     if (pruning || !HUD.isConnected() || !configured || !(state.recent || []).length) return;
     if (!force && Date.now() - prunedAt < PRUNE_MIN_GAP_MS) return;
     pruning = true;
     prunedAt = Date.now();
     try {
-      const issues = state.recent.map(({ repo, number }) => ({ repo, number }));
+      const issues = state.recent.map(issueLookup);
       const r = await HUD.request({ t: 'gh.states', issues }, 15000);
       if (!r || r.error || !Array.isArray(r.states)) return; // the widget shows no error: nothing was asked for
       const done = new Set(r.states.filter((s) => s.state !== 'open').map(issueKey));

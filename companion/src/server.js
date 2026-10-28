@@ -14,6 +14,8 @@ import { Notifications } from './notifications.js';
 import { Calendar } from './calendar.js';
 import { Store } from './store.js';
 import { GitHub } from './github.js';
+import { LocalIssues, resolveLocalRepos } from './local-issues.js';
+import { IssueRouter } from './issue-router.js';
 import { Llm, LlmError, draftRepo } from './llm.js';
 import { LocalRepos } from './repos.js';
 import { Enricher } from './enrich.js';
@@ -37,6 +39,17 @@ const notifs = new Notifications(cfg.notifications, log);
 const calendar = new Calendar(cfg.calendar, log);
 const store = new Store();
 const github = new GitHub(cfg.github, log);
+// local-only repos (github.localRepos) file into git-bug; read from cfg on every call, so a
+// config reload takes effect without a restart. the router puts both behind one api
+const localIssues = new LocalIssues(cfg.github, {
+  exe: path.join(ROOT, 'runtime', 'git-bug', 'git-bug.exe'),
+  listRepos: async () => resolveLocalRepos(cfg.github.localRepos, { log }),
+  log,
+});
+const issues = new IssueRouter({
+  github, local: localIssues, log,
+  localCount: () => resolveLocalRepos(cfg.github.localRepos, { log: () => {} }).length,
+});
 // the code explorer behind the capture box's second stage shares the classifier's server unless
 // llm.enrich.model names a different gguf, then it gets its own llama-server on llm.enrich.port.
 // a shared server is started with the explorer's window: a draft needs 4k tokens, an
@@ -98,10 +111,13 @@ const fonts = createFontsRoute({ tokenOk, dirs: () => systemFontDirs(process.env
  * @returns {void}
  */
 function reloadGithub(next) {
+  const wasOn = issues.configured;
+  const localBefore = JSON.stringify(cfg.github.localRepos || []);
   cfg.github = { ...next, repoRoots: cfg.github.repoRoots };
-  if (!github.reconfigure(next)) return;
+  const ghChanged = github.reconfigure(next);
+  if (!ghChanged && localBefore === JSON.stringify(cfg.github.localRepos || []) && wasOn === issues.configured) return;
   log(`github: config reloaded (${github.configured ? 'token set' : 'no token'}, ${github.allowlist.length} listed repos)`);
-  broadcast({ t: 'gh.configured', on: github.configured });
+  broadcast({ t: 'gh.configured', on: issues.configured });
 }
 const server = http.createServer((req, res) => {
   if (!LOCAL_HOSTS.has(req.headers.host)) { res.writeHead(403).end(); return; }
@@ -154,7 +170,7 @@ function snapshot() {
     todos: store.data.todos,
     notes: store.data.notes,
     github: store.data.github,
-    githubConfigured: github.configured,
+    githubConfigured: issues.configured,
     llm: llm.status,        // off | starting | ready | asleep | error (issues tab capture box)
     llmReason: llm.reason,
     // the push-to-talk chord the issues tab names under its capture box; '' while voice notes are off
@@ -311,31 +327,31 @@ wss.on('connection', (ws) => {
       case 'cal.test': send(ws, { t: 'cal.tested', reqId: m.reqId, ...(await calendar.test({ id: m.id, url: m.url })) }); break;
       // github: every reply carries reqId; failures go back as text for the widget to show
       case 'gh.repos':
-        try { send(ws, { t: 'gh.repos', reqId: m.reqId, repos: await github.repos(!!m.refresh) }); }
+        try { send(ws, { t: 'gh.repos', reqId: m.reqId, repos: await issues.repos(!!m.refresh) }); }
         catch (e) { log(`github: ${e.message}`); send(ws, { t: 'gh.repos', reqId: m.reqId, error: e.message, status: e.status || 0 }); }
         break;
       case 'gh.labels':
-        try { send(ws, { t: 'gh.labels', reqId: m.reqId, labels: await github.labels(m.repo, !!m.refresh) }); }
+        try { send(ws, { t: 'gh.labels', reqId: m.reqId, labels: await issues.labels(m.repo, !!m.refresh) }); }
         catch (e) { log(`github: ${e.message}`); send(ws, { t: 'gh.labels', reqId: m.reqId, error: e.message, status: e.status || 0 }); }
         break;
       case 'gh.create':
-        try { send(ws, { t: 'gh.created', reqId: m.reqId, issue: await github.createIssue(m) }); }
+        try { send(ws, { t: 'gh.created', reqId: m.reqId, issue: await issues.createIssue(m) }); }
         catch (e) { log(`github: ${e.message}`); send(ws, { t: 'gh.created', reqId: m.reqId, error: e.message, status: e.status || 0 }); }
         break;
       // which of the widget's recently filed issues are still open; issues.js drops the rest.
-      // the widget sends only { repo, number } pairs and github.js re-validates them
+      // the widget sends only { repo, number } or { repo, id } pairs; each backend re-validates them
       case 'gh.states':
-        try { send(ws, { t: 'gh.states', reqId: m.reqId, states: await github.issueStates(m.issues) }); }
+        try { send(ws, { t: 'gh.states', reqId: m.reqId, states: await issues.issueStates(m.issues) }); }
         catch (e) { log(`github: ${e.message}`); send(ws, { t: 'gh.states', reqId: m.reqId, error: e.message, status: e.status || 0 }); }
         break;
-      case 'gh.open': github.open(m.url); break;
+      case 'gh.open': issues.open(m).catch((e) => log(`issues: open failed: ${e.message}`)); break;
       // the todo widget's settings sheet: the stored token checked with github (login, scopes,
       // rate limit, repo count) and the local filer model's state. check() never throws and
       // never puts the token in its answer
       case 'gh.check':
         send(ws, { t: 'gh.check', reqId: m.reqId, github: await github.check(), llm: { status: llm.status, reason: llm.reason, model: cfg.llm.model ? path.basename(llm.model) : '' } });
         break;
-      // local model drafts an issue from a one-line note. the repo's labels come from github.js
+      // local model drafts an issue from a one-line note. the repo's labels come from the router
       // (allowlist + real label list), never from the client; with no repo the note is routed
       // among the repos that have a hint in config. a repo the widget only kept from the last
       // filed issue (picked false) gives way to one the note names (draftRepo, issue #39).
@@ -346,15 +362,15 @@ wss.on('connection', (ws) => {
           // the note may only redirect to a repo with a hint: the same curated set routing uses,
           // so a one-word repo name (obsidian, wsb) can't hijack a note that merely says the word
           const hints = cfg.github.repoHints || {};
-          const hinted = m.repo && !m.picked ? (await github.repos(false)).map((r) => r.repo).filter((r) => typeof hints[r] === 'string' && hints[r]) : [];
+          const hinted = m.repo && !m.picked ? (await issues.repos(false)).map((r) => r.repo).filter((r) => typeof hints[r] === 'string' && hints[r]) : [];
           const repo = m.repo && draftRepo(String(m.note || ''), m.repo, m.picked === true, hinted);
           if (repo) {
             if (repo !== m.repo) log(`llm: the note names ${repo}, drafted there instead of the kept ${m.repo}`);
-            draft = await llm.draft({ note: m.note, repo, labels: await github.labels(repo, false), hint: hints[repo] });
+            draft = await llm.draft({ note: m.note, repo, labels: await issues.labels(repo, false), hint: hints[repo] });
           } else {
-            const allowed = (await github.repos(false)).filter((r) => typeof hints[r.repo] === 'string' && hints[r.repo]);
+            const allowed = (await issues.repos(false)).filter((r) => typeof hints[r.repo] === 'string' && hints[r.repo]);
             if (!allowed.length) throw new LlmError('pick a repository first (github.repoHints in config.json enables routing)');
-            const candidates = await Promise.all(allowed.map(async (r) => ({ repo: r.repo, hint: hints[r.repo], labels: await github.labels(r.repo, false) })));
+            const candidates = await Promise.all(allowed.map(async (r) => ({ repo: r.repo, hint: hints[r.repo], labels: await issues.labels(r.repo, false) })));
             draft = await llm.draft({ note: m.note, candidates });
           }
           // the wallpaper starts the second stage itself when the repo has a local checkout
@@ -371,7 +387,7 @@ wss.on('connection', (ws) => {
         try {
           if (enriching) throw new LlmError('already exploring another note, wait for it to finish');
           const repo = String(m.repo || '');
-          if (!(await github.repos(false)).some((r) => r.repo === repo)) throw new LlmError('pick a repository from the list first');
+          if (!(await issues.repos(false)).some((r) => r.repo === repo)) throw new LlmError('pick a repository from the list first');
           enriching = true;
           const t0 = Date.now();
           const result = await enricher.enrich({

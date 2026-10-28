@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 import { FilingGuard, prepareIssue } from './issue-guards.js';
 
 // issues for repos with no github remote, for the hud's "issues" tab. backed by git-bug
@@ -32,6 +33,32 @@ const DEFAULT_LABELS = ['bug', 'feature', 'documentation', 'testing', 'question'
  * validLocalRepo('local/home-server'); // true
  */
 export const validLocalRepo = (r) => typeof r === 'string' && LOCAL_REPO.test(r) && !r.includes('..');
+
+/**
+ * Turns config.json's github.localRepos (folder paths) into the repos the tab may file into.
+ * Each must be a git checkout with a safe folder name; the first of two same-named folders wins.
+ * Every skipped entry is logged with the reason.
+ *
+ * @param {unknown} paths - the setting as read from config.json
+ * @param {{isCheckout?: (dir: string) => boolean, log: (msg: string) => void}} deps - checkout test
+ *   (default: the folder holds .git) and the companion log
+ * @returns {Array<{repo: string, dir: string}>} "local/<folder>" and its absolute dir, in setting order
+ * @example
+ * resolveLocalRepos(['C:/p/print-o-matic'], { log }); // [{ repo: 'local/print-o-matic', dir: 'C:\\p\\print-o-matic' }]
+ */
+export function resolveLocalRepos(paths, { isCheckout = (dir) => fs.existsSync(path.join(dir, '.git')), log }) {
+  const out = [];
+  for (const p of Array.isArray(paths) ? paths : []) {
+    if (typeof p !== 'string' || !p.trim()) { log('local-issues: ignoring a github.localRepos entry that is not a path'); continue; }
+    const dir = path.resolve(p.trim());
+    const repo = `local/${path.basename(dir)}`;
+    if (!validLocalRepo(repo)) { log(`local-issues: ignoring ${dir}: folder name must be letters, digits, ".", "_" or "-"`); continue; }
+    if (!isCheckout(dir)) { log(`local-issues: ignoring ${dir}: not a git checkout (run git init there first)`); continue; }
+    if (out.some((r) => r.repo === repo)) { log(`local-issues: ignoring ${dir}: same folder name as another local repo`); continue; }
+    out.push({ repo, dir });
+  }
+  return out;
+}
 
 // a failure the widget can show as is. status 0: nothing remote was involved
 export class LocalIssuesError extends Error {

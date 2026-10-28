@@ -52,6 +52,9 @@ export const DEFAULTS = {
     // remote. a repo with a checkout gets its draft enriched from the code (llm.enrich); one
     // without is drafted from the note alone. default: the folder that holds desktop-hud.
     repoRoots: [path.resolve(ROOT, '..', '..')],
+    // folder paths of git checkouts with no github remote; each shows in the picker as
+    // "local/<folder>" and files into git-bug inside that repo. empty = no local repos.
+    localRepos: [],
   },
   llm: {
     // local model that turns a one-line note into an issue draft (issues tab capture box).

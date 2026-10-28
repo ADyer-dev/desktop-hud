@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { LocalIssues, LocalIssuesError } from './local-issues.js';
+import { LocalIssues, LocalIssuesError, resolveLocalRepos } from './local-issues.js';
 
 const EXE = 'C:\\hud\\runtime\\git-bug\\git-bug.exe';
 const REAL_EXE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'runtime', 'git-bug', 'git-bug.exe');
@@ -258,4 +258,22 @@ test('the real git-bug files, labels and reports an issue in a throwaway repo', 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('resolveLocalRepos names each listed checkout local/<folder> and skips the rest with a log line', () => {
+  const logged = [];
+  const checkouts = new Set([path.resolve('C:/p/print-o-matic'), path.resolve('C:/q/print-o-matic'), path.resolve('C:/p/bad name')]);
+  const list = resolveLocalRepos(
+    ['C:/p/print-o-matic/', 'C:/p/not-a-repo', 42, 'C:/q/print-o-matic', 'C:/p/bad name'],
+    { isCheckout: (dir) => checkouts.has(dir), log: (m) => logged.push(m) },
+  );
+  assert.deepEqual(list, [{ repo: 'local/print-o-matic', dir: path.resolve('C:/p/print-o-matic') }]);
+  assert.equal(logged.length, 4);
+  assert.ok(logged.some((m) => /not a git checkout/.test(m)));
+  assert.ok(logged.some((m) => /same folder name/.test(m)));
+});
+
+test('resolveLocalRepos takes a missing or non-array setting as no repos', () => {
+  assert.deepEqual(resolveLocalRepos(undefined, { isCheckout: () => true, log: noLog }), []);
+  assert.deepEqual(resolveLocalRepos('C:/p/x', { isCheckout: () => true, log: noLog }), []);
 });
