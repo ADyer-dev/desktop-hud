@@ -128,6 +128,8 @@ export class Calendar extends EventEmitter {
     this.timer = null;
     /** @type {Map<string, {ok: boolean, error: string, count: number}>} the last read of each source */
     this.results = new Map();
+    /** @type {Map<string, {url: string, events: object[]}>} each source's last successful read, shown while a read fails */
+    this.lastGood = new Map();
     this.lastSync = 0;
     this.syncing = false;
     this.gen = 0; // bumps on reconfigure, so a refresh that outlives its config is dropped
@@ -173,10 +175,12 @@ export class Calendar extends EventEmitter {
     this.gen++;
     const ids = new Set(this.sources.map((s) => s.id));
     for (const id of [...this.results.keys()]) if (!ids.has(id)) this.results.delete(id);
+    for (const id of [...this.lastGood.keys()]) if (!ids.has(id)) this.lastGood.delete(id);
     if (this.configured) this.start();
     else {
       this.events = [];
       this.results.clear();
+      this.lastGood.clear();
       this.syncing = false;
       this.emit('changed', this.events);
       this.emit('status', this.status());
@@ -225,8 +229,16 @@ export class Calendar extends EventEmitter {
     if (gen !== this.gen) return; // the config changed meanwhile; its own refresh is under way
     const all = [];
     for (const r of reads) {
-      all.push(...r.events);
-      this.results.set(r.s.id, { ok: !r.error, error: r.error, count: r.events.length });
+      let events = r.events;
+      if (!r.error) this.lastGood.set(r.s.id, { url: r.s.url, events });
+      else {
+        // a failed read (often a brief network drop) keeps the last good events, so the widget
+        // does not go blank until the next refresh. a changed address never reuses the old events.
+        const prev = this.lastGood.get(r.s.id);
+        if (prev && prev.url === r.s.url) events = prev.events.map((e) => ({ ...e, color: r.s.color }));
+      }
+      all.push(...events);
+      this.results.set(r.s.id, { ok: !r.error, error: r.error, count: events.length });
     }
     all.sort((a, b) => a.start - b.start);
     this.events = all;
