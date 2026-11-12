@@ -107,6 +107,29 @@ test('status: how many calendars, when they last synced, and which failed in pla
   assert.ok(logs.some((l) => l.includes('Work')), 'the log names the failing source');
 });
 
+test('a failed read keeps that source\'s last good events and still reports the error', async () => {
+  const sources = [
+    { id: 'home', name: 'Home', color: '#112233', enabled: true, url: G },
+    { id: 'work', name: 'Work', color: '#445566', enabled: true, url: W },
+  ];
+  const byUrl = { [G]: { body: feed(['Gym']) }, [W]: { body: feed(['Review']) } };
+  const { cal } = make({ sources }, byUrl);
+  await cal.refresh();
+  byUrl[G] = { status: 503 }; // a network blip on one source
+  byUrl[W] = { body: feed(['Review', 'Retro']) };
+  await cal.refresh();
+  assert.deepEqual(cal.events.map((e) => e.title).sort(), ['Gym', 'Retro', 'Review']);
+  assert.equal(cal.status().errors.length, 1);
+  assert.equal(cal.status().errors[0].name, 'Home');
+  assert.equal(cal.results.get('home').count, 1, 'the count reflects the events still shown');
+});
+
+test('a source that never read successfully shows no events after a failure', async () => {
+  const { cal } = make({ sources: [{ id: 'home', name: 'Home', color: '#112233', enabled: true, url: G }] }, { [G]: { status: 503 } });
+  await cal.refresh();
+  assert.deepEqual(cal.events, []);
+});
+
 test('test({ id }) reads a saved source once and reports its event count', async () => {
   const sources = [{ id: 'home', name: 'Home', color: '#112233', enabled: false, url: G }];
   const { cal } = make({ sources }, { [G]: { body: feed(['A', 'B', 'C']) } });
