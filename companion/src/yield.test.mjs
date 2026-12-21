@@ -59,7 +59,8 @@ test('shouldCheckContention skips the check right after our own request', () => 
 test('lowerPriority puts a child process into the idle priority class', { skip: process.platform !== 'win32' }, async () => {
   const { spawn, execSync } = await import('node:child_process');
   const { lowerPriority } = await import('./yield.js');
-  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 8000)'], { stdio: 'ignore', windowsHide: true });
+  // the child outlives the check by far: a cold powershell on a busy ci runner can take over 10 s
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore', windowsHide: true });
   const logged = [];
   try {
     lowerPriority(child.pid, (m) => logged.push(m));
