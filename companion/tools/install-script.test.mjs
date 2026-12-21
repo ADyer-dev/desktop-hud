@@ -113,8 +113,8 @@ test('nothing stops or starts HudHost unless the host is wanted', () => {
   assert.ok(!/Get-Process HudHost|Start-Process[^\n]*HudHost/.test(outside.replace(/^.*Stop-DesktopHost.*$/gm, '')));
 });
 
-test('README names install.ps1 -DesktopHost', () => {
-  assert.match(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8'), /install\.ps1 -DesktopHost/);
+test('the guide names install.ps1 -DesktopHost', () => {
+  assert.match(fs.readFileSync(path.join(ROOT, 'docs', 'guide.md'), 'utf8'), /install\.ps1 -DesktopHost/);
 });
 
 test('stop-companion.ps1 stops HudHost too', () => {

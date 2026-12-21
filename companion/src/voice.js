@@ -104,8 +104,8 @@ export class Voice extends EventEmitter {
   // configured = worth starting a server for; reason explains an "off" in the widget
   get configured() {
     if (!this.chord) { if (!this.reason) this.reason = 'no push-to-talk chord set (voice.chord in config.json)'; return false; }
-    if (!fs.existsSync(this.server)) { this.reason = `whisper-server is not installed (expected ${path.relative(ROOT, this.server)}, see README "Voice notes")`; return false; }
-    if (!fs.existsSync(this.model)) { this.reason = `whisper model missing: ${path.relative(ROOT, this.model)} (see README "Voice notes")`; return false; }
+    if (!fs.existsSync(this.server)) { this.reason = `whisper-server is not installed (expected ${path.relative(ROOT, this.server)}, see docs/guide.md "Voice notes")`; return false; }
+    if (!fs.existsSync(this.model)) { this.reason = `whisper model missing: ${path.relative(ROOT, this.model)} (see docs/guide.md "Voice notes")`; return false; }
     return true;
   }
 
