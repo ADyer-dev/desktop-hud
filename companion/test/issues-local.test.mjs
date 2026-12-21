@@ -60,6 +60,9 @@ test('a filed local issue shows as <folder>#<id>, in the status line and on its 
 
 test('clicking a local card asks the companion to open { repo, id }, with no url', async () => {
   const n = hud.sent.length;
+  // after filing, the widget fits the form and the list sits below the fold: scroll to the card
+  // first, as a user would, or the click lands outside the widget
+  await hud.evaluate(() => document.querySelector('#gh-recent .gh-recent-card').scrollIntoView({ block: 'nearest' }));
   await hud.click('#gh-recent .gh-recent-card');
   const m = await waitSent('gh.open', n);
   assert.equal(m.repo, LOCAL);

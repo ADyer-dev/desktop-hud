@@ -72,6 +72,9 @@ export function prepareIssue({ labels, title, body }, { maxBody = MAX_BODY } = {
 // one filing at a time (a double enter must not file the same issue twice) and at most
 // MAX_PER_MINUTE successful filings in any 60 s window
 export class FilingGuard {
+  /**
+   * Creates an idle guard with no recent filings.
+   */
   constructor() {
     this.recent = []; // timestamps of recent successful filings
     this.inflight = false;

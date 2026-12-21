@@ -10,10 +10,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { LocalIssues, LocalIssuesError, resolveLocalRepos } from './local-issues.js';
+import { LocalIssues, LocalIssuesError, resolveLocalRepos, logOnce } from './local-issues.js';
 
 const EXE = 'C:\\hud\\runtime\\git-bug\\git-bug.exe';
-const REAL_EXE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'runtime', 'git-bug', 'git-bug.exe');
+// GIT_BUG_EXE points the real-binary test at an installed git-bug elsewhere (a worktree has none)
+const REAL_EXE = process.env.GIT_BUG_EXE || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'runtime', 'git-bug', 'git-bug.exe');
 const DIRS = { 'local/home-server': 'C:\\p\\home-server', 'local/print-o-matic': 'C:\\p\\print-o-matic' };
 const noLog = () => {};
 
@@ -174,6 +175,32 @@ test('a body is capped at 25000 chars so the git-bug command line fits the windo
   assert.match(body, /…\n\n---\n<sub>filed from desktop hud<\/sub>$/);
 });
 
+test('a quote-heavy body stays under the cap after windows escapes each quote', async () => {
+  const { li, calls } = make();
+  await li.createIssue({ repo: 'local/home-server', labels: [], title: 't', body: '"\\'.repeat(20_000) });
+  const body = calls.find((c) => c.cmd === EXE && c.args[1] === 'new').args.at(-1);
+  // node's windows quoting turns each " into \" and doubles a backslash run before a quote
+  const escaped = body.replace(/(\\*)"/g, '$1$1\\"').length;
+  assert.ok(escaped <= 25_000 + 60, `escaped body is ${escaped} chars`);
+  assert.match(body, /…\n\n---\n<sub>filed from desktop hud<\/sub>$/);
+});
+
+test('reconfigure swaps the label settings without a restart and reports whether they changed', async () => {
+  const { li, calls } = make({}, { labels: ['hud'], localLabels: ['bug'] });
+  assert.equal(li.reconfigure({ labels: ['hud'], localLabels: ['bug'] }), false);
+  assert.equal(li.reconfigure({ labels: ['ops'], localLabels: ['feature'] }), true);
+  assert.deepEqual((await li.labels('local/home-server', false)).map((l) => l.name), ['feature']);
+  await li.createIssue({ repo: 'local/home-server', labels: ['feature'], title: 't', body: '' });
+  assert.ok(gitBugCalls(calls).includes('bug label new 92fc429 ops feature'));
+});
+
+test('logOnce writes each distinct line once', () => {
+  const lines = [];
+  const log = logOnce((m) => lines.push(m));
+  log('skip a'); log('skip a'); log('skip b'); log('skip a');
+  assert.deepEqual(lines, ['skip a', 'skip b']);
+});
+
 test('a repo with no git-bug identity gets one from its git name and email, then the issue is filed', async () => {
   const { li, calls } = make({ identity: false });
   const issue = await li.createIssue({ repo: 'local/home-server', labels: [], title: 'first', body: '' });
@@ -255,6 +282,8 @@ test('the real git-bug files, labels and reports an issue in a throwaway repo', 
     assert.equal(shown.title, 'real issue');
     assert.deepEqual(shown.labels, ['bug']);
     assert.equal(shown.comments[0].message, '## Steps\nline one\nline two "quoted"\n\n---\n<sub>filed from desktop hud</sub>');
+    execFileSync(REAL_EXE, ['bug', 'status', 'close', issue.id], { cwd: dir });
+    assert.deepEqual(await li.issueStates([{ repo: 'local/probe', id: issue.id }]), [{ repo: 'local/probe', id: issue.id, state: 'closed' }]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

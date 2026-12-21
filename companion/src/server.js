@@ -14,7 +14,7 @@ import { Notifications } from './notifications.js';
 import { Calendar } from './calendar.js';
 import { Store } from './store.js';
 import { GitHub } from './github.js';
-import { LocalIssues, resolveLocalRepos } from './local-issues.js';
+import { LocalIssues, resolveLocalRepos, logOnce } from './local-issues.js';
 import { IssueRouter } from './issue-router.js';
 import { Llm, LlmError, draftRepo } from './llm.js';
 import { LocalRepos } from './repos.js';
@@ -39,11 +39,13 @@ const notifs = new Notifications(cfg.notifications, log);
 const calendar = new Calendar(cfg.calendar, log);
 const store = new Store();
 const github = new GitHub(cfg.github, log);
-// local-only repos (github.localRepos) file into git-bug; read from cfg on every call, so a
-// config reload takes effect without a restart. the router puts both behind one api
+// local-only repos (github.localRepos) file into git-bug. the repo list is read from cfg on every
+// call and the labels are pushed in by reloadGithub, so a config reload needs no restart. a bad
+// entry is logged once, not on every call. the router puts both behind one api
+const logSkippedRepo = logOnce(log);
 const localIssues = new LocalIssues(cfg.github, {
   exe: path.join(ROOT, 'runtime', 'git-bug', 'git-bug.exe'),
-  listRepos: async () => resolveLocalRepos(cfg.github.localRepos, { log }),
+  listRepos: async () => resolveLocalRepos(cfg.github.localRepos, { log: logSkippedRepo }),
   log,
 });
 const issues = new IssueRouter({
@@ -104,10 +106,10 @@ const fonts = createFontsRoute({ tokenOk, dirs: () => systemFontDirs(process.env
 
 /**
  * Applies a (re)read github section of config.json to the running companion: token, repo
- * allowlist, default labels and repo hints. repoRoots keeps its startup value (the checkout
+ * allowlist, default labels (github and local repos), local repos and repo hints. repoRoots keeps its startup value (the checkout
  * scan is built once). Tells every wallpaper when the token or the lists changed.
  *
- * @param {{token?: string, repos?: string[], labels?: string[], repoHints?: Record<string, string>}} next - the github section
+ * @param {{token?: string, repos?: string[], labels?: string[], localLabels?: string[], localRepos?: string[], repoHints?: Record<string, string>}} next - the github section
  * @returns {void}
  */
 function reloadGithub(next) {
@@ -115,7 +117,8 @@ function reloadGithub(next) {
   const localBefore = JSON.stringify(cfg.github.localRepos || []);
   cfg.github = { ...next, repoRoots: cfg.github.repoRoots };
   const ghChanged = github.reconfigure(next);
-  if (!ghChanged && localBefore === JSON.stringify(cfg.github.localRepos || []) && wasOn === issues.configured) return;
+  const localLabelsChanged = localIssues.reconfigure(next);
+  if (!ghChanged && !localLabelsChanged && localBefore === JSON.stringify(cfg.github.localRepos || []) && wasOn === issues.configured) return;
   log(`github: config reloaded (${github.configured ? 'token set' : 'no token'}, ${github.allowlist.length} listed repos)`);
   broadcast({ t: 'gh.configured', on: issues.configured });
 }

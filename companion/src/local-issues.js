@@ -61,6 +61,54 @@ export function resolveLocalRepos(paths, { isCheckout = (dir) => fs.existsSync(p
 }
 
 // a failure the widget can show as is. status 0: nothing remote was involved
+/**
+ * Wraps a logger so each distinct line is written once, for warnings a frequent call would repeat.
+ *
+ * @param {(msg: string) => void} log - the logger to wrap
+ * @returns {(msg: string) => void} a logger that drops lines it has already written
+ * @example
+ * const warn = logOnce(log); warn('skip x'); warn('skip x'); // logged once
+ */
+export function logOnce(log) {
+  const seen = new Set();
+  return (msg) => { if (!seen.has(msg)) { seen.add(msg); log(msg); } };
+}
+
+/**
+ * Cuts a body so it stays under a length once windows argv quoting has escaped it.
+ *
+ * @param {unknown} body - the raw body from the widget
+ * @param {number} max - the escaped length allowed
+ * @returns {unknown} the body, shortened when it is a string that would escape past max
+ * @remarks node turns each " into \" and doubles backslashes before a quote; counting every quote
+ *   and backslash twice is a safe upper bound
+ * @example
+ * fitEscaped('"'.repeat(10), 12); // 6 quote marks
+ */
+function fitEscaped(body, max) {
+  if (typeof body !== 'string') return body;
+  let weight = 0;
+  for (let i = 0; i < body.length; i++) {
+    weight += body[i] === '"' || body[i] === '\\' ? 2 : 1;
+    if (weight > max) return `${body.slice(0, i - 1)}…`; // the marker takes the place of the last char
+  }
+  return body;
+}
+
+/**
+ * Reads the label settings from the config.json github section.
+ *
+ * @param {{labels?: unknown, localLabels?: unknown}} cfg - the github section
+ * @returns {{baseLabels: string[], defaultLabels: string[]}} labels for every issue, and the set offered for local repos
+ */
+function labelSettings(cfg) {
+  const strings = (a) => a.filter((l) => typeof l === 'string' && l);
+  return {
+    baseLabels: strings(Array.isArray(cfg.labels) ? cfg.labels : []),
+    defaultLabels: [...new Set(strings(Array.isArray(cfg.localLabels) ? cfg.localLabels : DEFAULT_LABELS))],
+  };
+}
+
 export class LocalIssuesError extends Error {
   /**
    * Creates an error whose message is safe to show in the widget.
@@ -138,12 +186,30 @@ export class LocalIssues {
     });
     this.exists = deps.exists || fs.existsSync;
     this.log = deps.log;
-    this.baseLabels = (Array.isArray(cfg.labels) ? cfg.labels : []).filter((l) => typeof l === 'string' && l);
-    const local = (Array.isArray(cfg.localLabels) ? cfg.localLabels : DEFAULT_LABELS).filter((l) => typeof l === 'string' && l);
-    this.defaultLabels = [...new Set(local)];
+    ({ baseLabels: this.baseLabels, defaultLabels: this.defaultLabels } = labelSettings(cfg));
     this.guard = new FilingGuard();
   }
 
+  /**
+   * Applies a reloaded config.json github section: the labels put on every issue and the set offered.
+   *
+   * @param {{labels?: unknown, localLabels?: unknown}} cfg - the github section
+   * @returns {boolean} true when either label setting changed
+   * @example
+   * if (local.reconfigure(loadConfig().github)) broadcast({ t: 'gh.configured', on: true });
+   */
+  reconfigure(cfg) {
+    const next = labelSettings(cfg);
+    const changed = JSON.stringify(next) !== JSON.stringify({ baseLabels: this.baseLabels, defaultLabels: this.defaultLabels });
+    ({ baseLabels: this.baseLabels, defaultLabels: this.defaultLabels } = next);
+    return changed;
+  }
+
+  /**
+   * Whether the git-bug binary is installed.
+   *
+   * @returns {boolean} true when the exe exists
+   */
   get configured() { return this.exists(this.exe); }
 
   /**
@@ -246,7 +312,8 @@ export class LocalIssues {
    */
   async createIssue({ repo, labels, title, body }) {
     const dir = await this.#dirOf(repo);
-    const issue = prepareIssue({ labels, title, body }, { maxBody: MAX_LOCAL_BODY });
+    // the cap is on the escaped length: windows quoting can double a quote-heavy body
+    const issue = prepareIssue({ labels, title, body: fitEscaped(body, MAX_LOCAL_BODY) }, { maxBody: MAX_LOCAL_BODY });
     if (issue.labels.length) {
       // only labels this repo offers; a typo would otherwise start a new label silently
       const known = new Set((await this.labels(repo, false)).map((l) => l.name));

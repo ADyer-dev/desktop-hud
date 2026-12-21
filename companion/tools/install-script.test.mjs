@@ -155,7 +155,14 @@ const GIT_BUG_VER = 'v0.11.0';
 const GIT_BUG_SHA = '74fd5640768176b6a0159b8b8b9c124b8b717327a9cb4b8348b1c8332a3b2c6b';
 
 test('git-bug is pinned to a release and its windows exe sha256', () => {
-  assert.match(install, new RegExp(`\\$GitBugVer\\s*=\\s*'${GIT_BUG_VER.replace(/\./g, '\\.')}'`));
+  /**
+   * Escapes every regex special character, backslash included, so a value matches literally.
+   *
+   * @param {string} v - the text to match
+   * @returns {string} the escaped pattern source
+   */
+  const literal = (v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  assert.match(install, new RegExp(`\\$GitBugVer\\s*=\\s*'${literal(GIT_BUG_VER)}'`));
   assert.match(install, new RegExp(`\\$GitBugSha\\s*=\\s*'${GIT_BUG_SHA}'`));
   assert.ok(install.includes('https://github.com/git-bug/git-bug/releases/download/$GitBugVer/git-bug_windows_amd64.exe'));
 });
