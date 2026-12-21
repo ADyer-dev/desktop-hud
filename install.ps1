@@ -1,8 +1,9 @@
 <#
 .SYNOPSIS
-  Sets up Desktop HUD: companion runtime + deps, native helper, token, and the
-  Wallpaper Engine project. Safe to re-run any time (e.g. after editing the
-  wallpaper source) - it only fills in what's missing and re-syncs files.
+  Sets up Desktop HUD: companion runtime + deps, native helper, token, and what shows the
+  HUD: HudHost.exe (desktop mode, the default) or a Wallpaper Engine project. Safe to re-run
+  any time (e.g. after editing the wallpaper source) - it only fills in what's missing and
+  re-syncs files.
 
 .PARAMETER NoLlm       Skip the local drafting model (llama-server + a 2.7 GB gguf); the Issues tab
                        then stays a plain form.
@@ -10,16 +11,19 @@
 .PARAMETER NoStart     Don't start the companion at the end if none is running.
 .PARAMETER Restart     Stop and restart the running companion (ends every terminal session).
                        Without it a running companion is never touched, even after companion changes.
+.PARAMETER WallpaperEngine  Show the HUD in Wallpaper Engine instead of HudHost.exe. Saved as
+                       desktopHost.enabled = false in companion/config.json, so later runs keep it.
 .PARAMETER WallpaperEngineDir  Override WE install dir if auto-detect fails.
 .PARAMETER TerminalDir  Folder new terminals open in (default: the folder containing desktop-hud).
-.PARAMETER DesktopHost  Download the WebView2 SDK and build HudHost.exe (desktop mode) even while
-                       desktopHost.enabled is off. Later runs keep rebuilding it once it exists.
+.PARAMETER DesktopHost  Show the HUD with HudHost.exe (desktop mode, the default). Only needed to
+                       switch back from -WallpaperEngine; saved as desktopHost.enabled = true.
 #>
 param(
   [switch]$NoLlm,
   [switch]$NoStartup,
   [switch]$NoStart,
   [switch]$Restart,
+  [switch]$WallpaperEngine,
   [string]$WallpaperEngineDir,
   [string]$TerminalDir,
   [switch]$DesktopHost
@@ -38,6 +42,10 @@ function Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
 # shared with the Restart HUD / Start HUD shortcuts: paths, the launcher text, the shortcuts (issue #25)
 . (Join-Path $Root 'scripts\hud-control.ps1')
 $HudPaths = Get-HudPaths -Root $Root
+# what shows the HUD: HudHost.exe ($true) or wallpaper engine ($false). decided before anything is
+# downloaded or stopped, so contradicting switches fail here; saved to config.json in step 5
+. (Join-Path $Root 'scripts\host-mode.ps1')
+$DesktopMode = Resolve-HudDesktopMode -ConfigPath $HudPaths.Config -DesktopHost:$DesktopHost -WallpaperEngine:$WallpaperEngine
 $utf8 = New-Object Text.UTF8Encoding $false  # no BOM (PS 5.1's -Encoding UTF8 adds one; node's JSON.parse rejects it)
 
 # ---------------------------------------------------------------- 1. Node runtime (portable, no system install)
@@ -123,21 +131,10 @@ $HelperSources = @('HudHelper.cs', 'MediaSessionPicker.cs', 'AudioAnalyzer.cs', 
 $HostSources = @('HudHost.cs', 'HostWindow.cs', 'DesktopZOrder.cs', 'DesktopMenu.cs', 'DisplayMonitors.cs', 'PauseWatch.cs', 'HostLogic.cs') | ForEach-Object { Join-Path $Companion "helper\$_" }
 $HostUdf = Join-Path $Companion 'data\webview2'  # the host's WebView2 user data folder
 $hostExe = Join-Path $Companion 'helper\HudHost.exe'
-function Test-DesktopHostEnabled {
-  <#
-  .SYNOPSIS
-    True when companion/config.json sets desktopHost.enabled to true; false when the file is
-    missing or is not valid json.
-  #>
-  $f = Join-Path $Companion 'config.json'
-  if (-not (Test-Path $f)) { return $false }
-  try { $j = Get-Content $f -Raw | ConvertFrom-Json } catch { return $false }
-  [bool]($j.PSObject.Properties['desktopHost'] -and $j.desktopHost.enabled -eq $true)
-}
-# the desktop host is wanted with -DesktopHost, with desktopHost.enabled, or once HudHost.exe is
-# built (so later runs keep rebuilding it). otherwise nothing here downloads the webview2 sdk,
-# builds HudHost, or stops it
-$WantHost = [bool]($DesktopHost -or (Test-DesktopHostEnabled) -or (Test-Path $hostExe))
+# the desktop host is wanted in desktop mode, or once HudHost.exe is built (so later runs keep
+# rebuilding it, and a switch to wallpaper engine stops it). otherwise nothing here downloads the
+# webview2 sdk, builds HudHost, or stops it
+$WantHost = [bool]($DesktopMode -or (Test-Path $hostExe))
 function Get-CompanionFiles {
   $files = @(Get-ChildItem (Join-Path $Companion 'src') -Filter *.js -File | Sort-Object Name | ForEach-Object { $_.FullName })
   $files += @(Join-Path $Companion 'package-lock.json') + $HelperSources + $HostSources + @(Join-Path $Companion 'config.json')
@@ -240,11 +237,13 @@ if (-not (Test-Path $lpExe) -or (Get-Item $lpSrc).LastWriteTime -gt (Get-Item $l
 }
 
 # ---------------------------------------------------------------- 4b. desktop layer host (HudHost.exe, issue #1)
-# only when the desktop host is wanted ($WantHost, step 3): wallpaper engine users get no download
+# only when the desktop host is wanted ($WantHost, step 3): wallpaper engine mode gets no download
 # and no build. first the pinned webview2 sdk (get-webview2.ps1: download, sha-256, microsoft
 # signature), then every c# unit test suite; a failure in either skips this build and leaves
 # HudHelper alone
+$hostRunning = $false
 if ($WantHost) {
+  $hostRunning = [bool](Get-Process HudHost -ErrorAction SilentlyContinue)
   $helperDir = Join-Path $Companion 'helper'
   & (Join-Path $helperDir 'get-webview2.ps1')
   $hostBuild = -not $LASTEXITCODE
@@ -254,7 +253,6 @@ if ($WantHost) {
     if ($LASTEXITCODE) { Write-Warning 'A C# unit test suite failed (see the FAIL lines above); HudHost.exe is not rebuilt.'; $hostBuild = $false }
   }
   if ($hostBuild) {
-    $hostRunning = [bool](Get-Process HudHost -ErrorAction SilentlyContinue)
     $hostSrcTime = ($HostSources | ForEach-Object { (Get-Item $_).LastWriteTime } | Measure-Object -Maximum).Maximum
     if ($hostRunning -and (Test-Path $hostExe) -and $hostSrcTime -gt (Get-Item $hostExe).LastWriteTime) {
       Write-Warning 'The desktop host sources changed but HudHost.exe is running; it compiles on the next -Restart.'
@@ -281,6 +279,7 @@ if (-not $cfg.PSObject.Properties['calendar']) { $cfg | Add-Member calendar ([ps
 if (-not $cfg.PSObject.Properties['terminal']) { $cfg | Add-Member terminal ([pscustomobject]@{}) }
 if ($TerminalDir) { $cfg.terminal | Add-Member -Force cwd (Resolve-Path $TerminalDir).Path }
 elseif (-not $cfg.terminal.PSObject.Properties['cwd']) { $cfg.terminal | Add-Member cwd (Split-Path $Root -Parent) }
+if ($DesktopHost -or $WallpaperEngine) { Set-HudDesktopMode -Config $cfg -Enabled $DesktopMode }
 # only rewrite when the content changed: the companion's file mtimes are compared with its start
 # time in step 3, and an identical rewrite every run would make config.json look edited forever
 $cfgJson = $cfg | ConvertTo-Json -Depth 6
@@ -309,7 +308,7 @@ if ($darkGirl -and (Test-Path (Join-Path $darkGirl 'scene.pkg')) -and -not (Test
   if ($LASTEXITCODE) { Write-Warning 'Theme extraction had errors' }
 }
 
-# ---------------------------------------------------------------- 7. copy into Wallpaper Engine
+# ---------------------------------------------------------------- 7. copy into Wallpaper Engine (only when it shows the HUD)
 if (-not $WallpaperEngineDir) {
   $candidates = @()
   $steam = (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
@@ -324,18 +323,20 @@ if (-not $WallpaperEngineDir) {
   }
   $WallpaperEngineDir = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 }
-# desktop mode (desktopHost.enabled in companion/config.json, read in step 5): HudHost shows the
-# HUD, and a second HUD in wallpaper engine would fight it over terminal size and key relay
-$DesktopMode = [bool]($cfg.PSObject.Properties['desktopHost'] -and $cfg.desktopHost.enabled -eq $true)
+$dest = if ($WallpaperEngineDir) { Join-Path $WallpaperEngineDir 'projects\myprojects\desktop-hud' }
+# in desktop mode HudHost shows the HUD, and a second HUD in wallpaper engine would fight it over
+# terminal size and key relay
 if ($DesktopMode) {
-  Step 'Desktop mode is on (desktopHost.enabled in companion/config.json): skipping the Wallpaper Engine sync'
+  Step 'Desktop mode: skipping the Wallpaper Engine sync (install.ps1 -WallpaperEngine switches to it)'
+  if ($dest -and (Test-Path $dest)) {
+    Write-Warning 'Wallpaper Engine has a Desktop HUD project. If it is showing, pick another wallpaper there: two HUDs fight over the terminal size and the keyboard.'
+  }
 } elseif ($WallpaperEngineDir) {
-  $dest = Join-Path $WallpaperEngineDir 'projects\myprojects\desktop-hud'
   Step "Syncing wallpaper to $dest"
   robocopy $Wallpaper $dest /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
   if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
 } else {
-  Write-Warning 'Wallpaper Engine not found. Open it and use "Open wallpaper" on wallpaper\index.html, or pass -WallpaperEngineDir.'
+  Write-Warning 'Wallpaper Engine not found. Open it and use "Open wallpaper" on wallpaper\index.html, pass -WallpaperEngineDir, or run install.ps1 -DesktopHost to go without it.'
 }
 
 # ---------------------------------------------------------------- 8. launcher + startup
@@ -400,7 +401,13 @@ if (-not $NoStart -and -not $KeepCompanion) {
 }
 
 Write-Host ''
-if ($DesktopMode) { Write-Host 'Done. Desktop mode: HudHost.exe shows the HUD on the desktopHost.monitor monitor while the companion runs.' -ForegroundColor Green }
+$modeName = if ($DesktopMode) { 'desktop mode' } else { 'Wallpaper Engine mode' }
+if ($KeepCompanion -and $hostRunning -ne $DesktopMode) {
+  Write-Warning "The running companion is not in $modeName yet. Run install.ps1 -Restart to switch (this ends every terminal session)."
+}
+if ($DesktopMode -and -not (Test-Path $hostExe)) {
+  Write-Warning 'HudHost.exe was not built (see the warnings above), so nothing shows the HUD yet. Fix that and re-run install.ps1, or use install.ps1 -WallpaperEngine.'
+} elseif ($DesktopMode) { Write-Host 'Done. Desktop mode: HudHost.exe shows the HUD on the desktopHost.monitor monitor while the companion runs.' -ForegroundColor Green }
 else { Write-Host 'Done. In Wallpaper Engine: Installed tab -> "Desktop HUD" (under your projects).' -ForegroundColor Green }
 Write-Host "Browser preview/dev: http://127.0.0.1:$($cfg.port)/?token=$($cfg.token)"
 

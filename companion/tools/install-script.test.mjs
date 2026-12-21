@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -46,7 +47,6 @@ test('the SDK fetch and the C# suites run before the HudHost compile, and a fail
 });
 
 test('desktop mode skips the Wallpaper Engine sync and says why', () => {
-  assert.match(install, /\$DesktopMode = .*desktopHost/);
   const gate = install.indexOf('if ($DesktopMode) {');
   assert.ok(gate >= 0 && gate < install.indexOf('elseif ($WallpaperEngineDir) {'));
   assert.ok(install.includes('skipping the Wallpaper Engine sync'));
@@ -80,12 +80,12 @@ test('-DesktopHost is a documented switch', () => {
   assert.match(/param\(([\s\S]*?)\n\)/.exec(install)[1], /\[switch\]\$DesktopHost/);
 });
 
-test('$WantHost is the switch, desktopHost.enabled in config.json, or a built HudHost.exe, set before any host step', () => {
+test('$WantHost is desktop mode or a built HudHost.exe, set before any host step', () => {
   const m = /\$WantHost = (.*)/.exec(install);
   assert.ok(m, '$WantHost exists');
-  assert.match(m[1], /\$DesktopHost/);
+  assert.match(m[1], /\$DesktopMode/);
   assert.match(m[1], /Test-Path \$hostExe/);
-  assert.match(install.slice(0, m.index), /desktopHost\.enabled -eq \$true/);
+  assert.match(install.slice(0, m.index), /\$DesktopMode = Resolve-HudDesktopMode [^\n]*-DesktopHost:\$DesktopHost -WallpaperEngine:\$WallpaperEngine/);
   const firstCall = install.indexOf('Stop-DesktopHost', install.indexOf('function Stop-DesktopHost') + 30);
   assert.ok(m.index < firstCall, '$WantHost is set before the first Stop-DesktopHost call');
 });
@@ -113,8 +113,41 @@ test('nothing stops or starts HudHost unless the host is wanted', () => {
   assert.ok(!/Get-Process HudHost|Start-Process[^\n]*HudHost/.test(outside.replace(/^.*Stop-DesktopHost.*$/gm, '')));
 });
 
-test('README names install.ps1 -DesktopHost', () => {
-  assert.match(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8'), /install\.ps1 -DesktopHost/);
+test('scripts/tests/host-mode.test.ps1 passes', { skip: process.platform !== 'win32' && 'windows only' }, () => {
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'scripts', 'tests', 'host-mode.test.ps1')], { encoding: 'utf8', timeout: 120000 });
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+});
+
+test('-WallpaperEngine is a documented switch', () => {
+  assert.match(install, /\.PARAMETER WallpaperEngine\s/);
+  assert.match(/param\(([\s\S]*?)\n\)/.exec(install)[1], /\[switch\]\$WallpaperEngine,/);
+});
+
+test('the mode is decided once, before anything is downloaded or stopped', () => {
+  assert.equal((install.match(/\$DesktopMode =/g) || []).length, 1);
+  const at = install.indexOf('$DesktopMode = Resolve-HudDesktopMode');
+  assert.ok(at >= 0 && at < install.indexOf('Invoke-WebRequest'), 'before the first download');
+});
+
+test('a mode switch is saved to config.json; without one config.json keeps its value', () => {
+  const save = install.indexOf('if ($DesktopHost -or $WallpaperEngine) { Set-HudDesktopMode -Config $cfg -Enabled $DesktopMode }');
+  assert.ok(save >= 0 && save < install.indexOf('$cfgJson ='), 'set before the write');
+});
+
+test('a mode the running companion does not show yet is reported with the -Restart command', () => {
+  assert.match(install, /if \(\$KeepCompanion -and \$hostRunning -ne \$DesktopMode\) \{[^}]*Write-Warning[^}]*-Restart/);
+});
+
+test('desktop mode without a built HudHost.exe is reported, not called done', () => {
+  assert.match(install, /if \(\$DesktopMode -and -not \(Test-Path \$hostExe\)\) \{[^}]*Write-Warning/);
+});
+
+test('README sets up desktop mode first and names both mode switches', () => {
+  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+  assert.match(readme, /install\.ps1 -DesktopHost/);
+  assert.match(readme, /install\.ps1 -WallpaperEngine/);
+  const desktop = readme.indexOf('### Desktop mode');
+  assert.ok(desktop >= 0 && desktop < readme.indexOf('### Wallpaper Engine mode'), 'desktop mode comes first');
 });
 
 test('stop-companion.ps1 stops HudHost too', () => {
