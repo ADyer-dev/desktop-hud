@@ -183,6 +183,8 @@ export async function open({ state = {}, handlers = {}, viewport = { width: 1920
       else if (method === 'Runtime.consoleAPICalled' && p.type === 'error') errors.push(p.args.map((a) => a.value ?? a.description).join(' '));
     });
     await cdp.send('Emulation.setDeviceMetricsOverride', { ...viewport, deviceScaleFactor: 1, mobile: false });
+    // pin the motion preference so the os default (reduce on ci runners) never decides a test
+    await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     await cdp.send('Runtime.enable');
   } catch (e) { await teardown(); throw e; }
 

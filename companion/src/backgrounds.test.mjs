@@ -45,7 +45,8 @@ test('listImages: no folder set, a relative folder or a missing folder is a stru
 });
 
 test('resolveImage: a listed name resolves to its real path inside the folder', async () => {
-  assert.equal(await resolveImage(folder, 'b.jpg'), fs.realpathSync(path.join(folder, 'b.jpg')));
+  // .native expands windows short names (RUNNER~1) the way the code's fs.promises.realpath does
+  assert.equal(await resolveImage(folder, 'b.jpg'), fs.realpathSync.native(path.join(folder, 'b.jpg')));
 });
 
 test('resolveImage: traversal, separators, absolute names, empty and odd names are refused with 400', async () => {
