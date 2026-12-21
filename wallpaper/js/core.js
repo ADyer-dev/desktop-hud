@@ -20,9 +20,11 @@ window.HUD = (function () {
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
   // ------------------------------------------------------------ bridge
-  const listeners = {};
+  // prototype-free maps: message types and request ids come off the socket, so a type such as
+  // "constructor" or "__proto__" must find nothing rather than an Object built-in
+  const listeners = Object.create(null);
   let ws = null, connected = false, reqSeq = 0;
-  const pending = {};
+  const pending = Object.create(null);
   function on(type, fn) { (listeners[type] = listeners[type] || []).push(fn); }
   function emit(type, msg) { (listeners[type] || []).forEach((fn) => { try { fn(msg); } catch (e) { console.error(e); } }); }
   function send(msg) { if (connected) ws.send(JSON.stringify(msg)); }
