@@ -4,11 +4,20 @@
 
   const WIDGETS = { show_clock: 'w-clock', show_calendar: 'w-calendar', show_media: 'w-media', show_todo: 'w-todo', show_notifications: 'w-notifications', show_terminal: 'w-terminal' };
 
-  // an absolute windows path becomes a file url; anything else is left relative to the wallpaper
-  // folder, which resolves the same whether the page is file:// (we) or served by the companion
+  /**
+   * Turns a background path setting into a url the page may load.
+   *
+   * @param {unknown} v - the setting: a windows path, a file/http(s)/blob url, or a path relative to the wallpaper folder
+   * @returns {string} the url, or '' when empty or when it names any other scheme (javascript:, data:, chrome:, ...)
+   * @remarks relative paths resolve the same whether the page is file:// (we) or served by the companion
+   */
   const fileUrl = (v) => {
     const s = String(v || '').replace(/^file:\/+/, '');
-    return !s ? '' : /^[a-z]:[\\/]/i.test(s) ? 'file:///' + s : s;
+    if (!s) return '';
+    if (/^[a-z]:[\\/]/i.test(s)) return 'file:///' + s;
+    // any other scheme is refused: the setting is a file location, never script or a browser page
+    if (/^[a-z][a-z0-9+.-]*:/i.test(s) && !/^(https?|blob):/i.test(s)) return '';
+    return s;
   };
 
   /**
