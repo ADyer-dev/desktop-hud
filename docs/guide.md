@@ -352,6 +352,31 @@ repo, checks every label against the repo's own list, cleans the text, refuses d
 submits and caps filing at 10/minute. `repoHints` (optional) is what the capture box routes
 by when no repo is picked: one line per repo saying what lives there.
 
+### Local-only repos (git-bug)
+
+Repos with no GitHub remote can be filed into too, with no token. Their issues go into
+[git-bug](https://github.com/git-bug/git-bug), which stores each issue inside the repo's own git
+data (`refs/bugs`): nothing leaves the machine, and a plain `git push` never sends them.
+`install.ps1` downloads a pinned, hash-checked `git-bug.exe` into `companion/runtime/git-bug`.
+List each repo's folder in `companion/config.json`; it shows in the picker as `local/<folder>`:
+
+```json
+{
+  "github": {
+    "localRepos": ["C:/Users/you/projects/print-o-matic"],
+    "repoHints": { "local/print-o-matic": "label printer scripts" }
+  }
+}
+```
+
+Each folder must already be a git checkout (`git init`). The first issue filed in a repo creates
+its git-bug identity from that repo's `git config user.name` and `user.email`. Labels offered
+are a default set (`bug`, `feature`, `documentation`, `testing`, `question`, `research`,
+`priority:high`, `priority:low`; override with `github.localLabels`) plus any label the repo's
+issues already use. Bodies are capped at 25,000 characters (the Windows command-line limit).
+Clicking a filed local issue opens it with `git-bug bug show` in a console window; browse them
+all with `companion\runtime\git-bug\git-bug.exe termui` inside the repo.
+
 ### Local drafting model
 
 `install.ps1` downloads a portable [llama.cpp](https://github.com/ggml-org/llama.cpp)

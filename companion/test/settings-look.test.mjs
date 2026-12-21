@@ -41,8 +41,13 @@ test('a typed folder joins the recent list', async () => {
     t.value = 'E:/new/folder';
     t.dispatchEvent(new Event('change'));
   });
-  const ui = hud.sent.filter((m) => m.t === 'store.set' && m.key === 'ui').pop();
-  assert.equal(ui.value.recentPaths.background_folder[0], 'E:/new/folder');
+  // the save reaches the fake companion over the socket a moment later: wait for it, not the last one sent
+  let ui;
+  for (let i = 0; i < 100 && ui?.value.recentPaths.background_folder[0] !== 'E:/new/folder'; i++) {
+    ui = hud.sent.filter((m) => m.t === 'store.set' && m.key === 'ui').pop();
+    if (ui?.value.recentPaths.background_folder[0] !== 'E:/new/folder') await new Promise((r) => setTimeout(r, 30));
+  }
+  assert.equal(ui?.value.recentPaths.background_folder[0], 'E:/new/folder');
   const first = await hud.evaluate(() => document.querySelector('.settings-recent[data-for="background_folder"] .settings-recent-btn').title);
   assert.equal(first, 'E:/new/folder');
 });

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { FilingGuard, prepareIssue } from './issue-guards.js';
 
 // github issues for the hud's "issues" tab. mirrors discord-feedback-to-issues: the token
 // lives only here (never in the wallpaper), the repo must come from a server-side list,
@@ -13,9 +14,6 @@ const REPO_CACHE_MS = 10 * 60_000;
 const REPO_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
 // only issue pages this feature could have produced may be handed to the shell
 const ISSUE_URL = /^https:\/\/github\.com\/[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}\/issues\/\d{1,9}$/;
-const MAX_BODY = 60_000; // github caps bodies at 65536 chars; leave room for the footer
-const MAX_PER_MINUTE = 10; // a stuck key or a rogue client cannot flood a repo
-const MAX_LABELS = 20;     // per issue; github itself has no hard cap worth reaching
 const MAX_PAGES = 3;       // list endpoints: 300 repos / labels is plenty for one account
 const MAX_STATE_CHECKS = 20; // issues looked up per issueStates() call; the widget keeps far fewer
 
@@ -39,13 +37,6 @@ export class GitHubError extends Error {
  */
 export const validRepo = (r) => typeof r === 'string' && REPO_PATTERN.test(r) && !r.includes('..');
 
-// strips control chars (keeps tab/newline), normalizes line endings, trims
-const cleanText = (text) => String(text ?? '')
-  .replace(/\r\n?/g, '\n')
-  // eslint-disable-next-line no-control-regex
-  .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')
-  .trim();
-const truncate = (text, max) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 
 /**
  * @typedef {{remaining: number, limit: number, reset: number}} RateLimit - reset is epoch seconds
@@ -74,8 +65,7 @@ export class GitHub {
    */
   constructor(cfg, log) {
     this.log = log;
-    this.recent = [];  // timestamps of recent creates, for the rate limit
-    this.inflight = false;
+    this.guard = new FilingGuard();
     this.reconfigure(cfg);
   }
 
@@ -245,41 +235,24 @@ export class GitHub {
     // re-validate against the server-side lists; the client's pickers are not a control
     const allowed = await this.repos(false);
     if (!validRepo(repo) || !allowed.some((r) => r.repo === repo)) throw new GitHubError(0, 'repo is not in the allowed list');
-    const chosen = [...new Set(Array.isArray(labels) ? labels : [])];
-    if (chosen.length > MAX_LABELS || chosen.some((l) => typeof l !== 'string' || !l || l.length > 50)) throw new GitHubError(0, 'bad labels');
-    if (chosen.length) {
+    const issue = prepareIssue({ labels, title, body });
+    if (issue.labels.length) {
       // only labels the repo defines: a made-up one would be created on the fly by github
       const known = new Set((await this.labels(repo, false)).map((l) => l.name));
-      const unknown = chosen.find((l) => !known.has(l));
+      const unknown = issue.labels.find((l) => !known.has(l));
       if (unknown) throw new GitHubError(0, `label "${unknown}" does not exist in ${repo}`);
     }
 
-    // titles are single line; github caps them at 256 chars
-    const cleanTitle = truncate(cleanText(title).replace(/\s+/g, ' '), 250);
-    if (!cleanTitle) throw new GitHubError(0, 'title is required');
-    const text = truncate(cleanText(body), MAX_BODY);
-
-    // one at a time: a double enter must not file the same issue twice
-    if (this.inflight) throw new GitHubError(0, 'another issue is still being filed');
-    const now = Date.now();
-    this.recent = this.recent.filter((t) => now - t < 60_000);
-    if (this.recent.length >= MAX_PER_MINUTE) throw new GitHubError(0, 'rate limit: too many issues this minute');
-
-    this.inflight = true;
-    try {
+    return this.guard.run(async () => {
       const created = await this.#api('POST', `/repos/${repo}/issues`, {
-        title: cleanTitle,
-        // provenance footer, like the discord integration, so triage can tell where it came from
-        body: `${text}${text ? '\n\n' : ''}---\n<sub>filed from desktop hud</sub>`,
+        title: issue.title,
+        body: issue.body,
         // config-wide labels that do not exist yet are created by github on first use
-        labels: [...new Set([...this.baseLabels, ...chosen])],
+        labels: [...new Set([...this.baseLabels, ...issue.labels])],
       });
-      this.recent.push(now);
       this.log(`github: filed ${repo}#${created.number}`);
-      return { number: created.number, url: created.html_url, repo, title: cleanTitle };
-    } finally {
-      this.inflight = false;
-    }
+      return { number: created.number, url: created.html_url, repo, title: issue.title };
+    });
   }
 
   // open/closed state of issues the widget filed, so its recently filed list can drop the

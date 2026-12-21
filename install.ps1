@@ -100,6 +100,25 @@ if (-not $NoLlm) {
   }
 }
 
+# ---------------------------------------------------------------- 2c. git-bug (issues for local-only repos)
+# offline issue tracker that stores issues inside each repo's own git data; the issues tab uses
+# it for repos with no github remote. pinned release, sha256 from the release's checksums.txt;
+# a mismatch deletes the download and stops the install rather than run an unverified binary
+$GitBugVer = 'v0.11.0'
+$GitBugSha = '74fd5640768176b6a0159b8b8b9c124b8b717327a9cb4b8348b1c8332a3b2c6b'
+$GitBugExe = Join-Path $Companion 'runtime\git-bug\git-bug.exe'
+if (-not (Test-Path $GitBugExe)) {
+  Step "Downloading git-bug $GitBugVer"
+  New-Item -ItemType Directory -Force (Split-Path $GitBugExe) | Out-Null
+  Get-BigFile "https://github.com/git-bug/git-bug/releases/download/$GitBugVer/git-bug_windows_amd64.exe" "$GitBugExe.part"
+  $got = (Get-FileHash "$GitBugExe.part" -Algorithm SHA256).Hash.ToLower()
+  if ($got -ne $GitBugSha) {
+    Remove-Item "$GitBugExe.part" -Force
+    throw "git-bug download failed its sha256 check (got $got). re-run install.ps1; if it fails again, check the release page"
+  }
+  Move-Item "$GitBugExe.part" $GitBugExe -Force
+}
+
 # ---------------------------------------------------------------- 3. running companion: keep it unless -Restart
 # the companion owns every terminal session, and a session is often a claude code run mid-task.
 # stopping the companion ends them all, so this script never does that on its own: only -Restart

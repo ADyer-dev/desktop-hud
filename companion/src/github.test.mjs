@@ -123,3 +123,49 @@ test('reconfigure takes a new token and repo list, drops the caches, and says wh
   assert.deepEqual(gh.allowlist, ['octo/a']);
   assert.deepEqual(gh.baseLabels, ['hud']);
 });
+
+/**
+ * Replaces fetch with a stub that answers issue creates, recording each request body.
+ *
+ * @param {{delayMs?: number}} [opts] - delayMs holds every create open that long
+ * @returns {Array<Record<string, unknown>>} the parsed bodies of the POSTed issues
+ * @example
+ * const sent = stubCreates();
+ */
+function stubCreates({ delayMs = 0 } = {}) {
+  const sent = [];
+  let n = 0;
+  globalThis.fetch = /** @param {string} url - request url @param {RequestInit} init - options @returns {Promise<Response>} the stubbed answer */ async (url, init) => {
+    const u = new URL(url);
+    if (init?.method === 'POST' && u.pathname === '/repos/octo/a/issues') {
+      sent.push(JSON.parse(String(init.body)));
+      if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
+      n++;
+      return new Response(JSON.stringify({ number: n, html_url: `https://github.com/octo/a/issues/${n}` }), { status: 201 });
+    }
+    if (u.pathname === '/repos/octo/a/labels') return new Response(JSON.stringify([{ name: 'bug', color: 'd73a4a' }]), { status: 200 });
+    return new Response('{}', { status: 404 });
+  };
+  return sent;
+}
+
+test('createIssue cleans the title, adds the footer and the config labels, and returns the issue', async () => {
+  const sent = stubCreates();
+  const gh = new GitHub({ token: TOKEN, repos: ['octo/a'], labels: ['hud'] }, noLog);
+  const issue = await gh.createIssue({ repo: 'octo/a', labels: ['bug'], title: '  two\nlines\u0007 ', body: 'body\r\ntext' });
+  assert.deepEqual(issue, { number: 1, url: 'https://github.com/octo/a/issues/1', repo: 'octo/a', title: 'two lines' });
+  assert.deepEqual(sent[0], { title: 'two lines', body: 'body\ntext\n\n---\n<sub>filed from desktop hud</sub>', labels: ['hud', 'bug'] });
+});
+
+test('createIssue refuses unknown labels, an empty title, a double submit and an 11th issue in a minute', async () => {
+  const sent = stubCreates({ delayMs: 20 });
+  const gh = new GitHub({ token: TOKEN, repos: ['octo/a'] }, noLog);
+  await assert.rejects(gh.createIssue({ repo: 'octo/a', labels: ['nope'], title: 't', body: '' }), /label "nope" does not exist in octo\/a/);
+  await assert.rejects(gh.createIssue({ repo: 'octo/a', labels: [], title: ' ', body: '' }), /title is required/);
+  const first = gh.createIssue({ repo: 'octo/a', labels: [], title: 'a', body: '' });
+  await assert.rejects(gh.createIssue({ repo: 'octo/a', labels: [], title: 'b', body: '' }), /still being filed/);
+  await first;
+  for (let i = 0; i < 9; i++) await gh.createIssue({ repo: 'octo/a', labels: [], title: `t${i}`, body: '' });
+  await assert.rejects(gh.createIssue({ repo: 'octo/a', labels: [], title: 'over', body: '' }), /rate limit/);
+  assert.equal(sent.length, 10);
+});

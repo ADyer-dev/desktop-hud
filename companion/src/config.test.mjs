@@ -41,3 +41,7 @@ test('validateDesktopHost rejects a desktopHost that is not an object', () => {
   assert.match(validateDesktopHost(null)[0], /desktopHost must be an object/);
   assert.match(validateDesktopHost([])[0], /desktopHost must be an object/);
 });
+
+test('no local-only repo is listed by default: config.json github.localRepos opts each one in', () => {
+  assert.deepEqual(DEFAULTS.github.localRepos, []);
+});
