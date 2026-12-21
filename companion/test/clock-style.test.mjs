@@ -45,7 +45,9 @@ const looks = (root = '#w-clock') => hud.evaluate((r) => {
   const el = document.querySelector(r);
   const pick = (sel) => { const cs = getComputedStyle(el.querySelector(sel)); return Object.fromEntries(props.map((p) => [p, cs[p]])); };
   const cs = getComputedStyle(el);
-  return { day: pick('.hero-day'), meta: pick('.hero-meta'), date: pick('.hero-date'), time: pick('.hero-time'), root: { alignItems: cs.alignItems, textAlign: cs.textAlign } };
+  // chrome 159+ reports flex-start/flex-end as flow-start/flow-end; both render the same
+  const align = (v) => v.replace(/^flow-/, 'flex-');
+  return { day: pick('.hero-day'), meta: pick('.hero-meta'), date: pick('.hero-date'), time: pick('.hero-time'), root: { alignItems: align(cs.alignItems), textAlign: cs.textAlign } };
 }, root);
 
 /**
@@ -288,7 +290,8 @@ test('settings saved in the store style the clock on load', async () => {
   try {
     const r = await other.evaluate(() => ({
       ratio: parseFloat(getComputedStyle(document.querySelector('#clock-time')).fontSize) / parseFloat(getComputedStyle(document.querySelector('#clock-date')).fontSize),
-      align: getComputedStyle(document.querySelector('#w-clock')).alignItems,
+      // chrome 159+ reports flex-end as flow-end; both render the same
+      align: getComputedStyle(document.querySelector('#w-clock')).alignItems.replace(/^flow-/, 'flex-'),
       date: document.querySelector('#clock-date').textContent,
     }));
     assert.ok(Math.abs(r.ratio - 2) < 0.01, String(r.ratio));

@@ -61,15 +61,7 @@ if (-not (Test-Path $Node)) {
 }
 $env:PATH = "$NodeDir;$env:PATH"
 
-# ---------------------------------------------------------------- 2. npm deps
-if (-not (Test-Path (Join-Path $Companion 'node_modules\ws'))) {
-  Step 'Installing companion packages'
-  Push-Location $Companion
-  try { & (Join-Path $NodeDir 'npm.cmd') install --no-fund --no-audit; if ($LASTEXITCODE) { throw 'npm install failed' } }
-  finally { Pop-Location }
-}
-
-# ---------------------------------------------------------------- 2b. local drafting model (issues tab capture box)
+# ---------------------------------------------------------------- 2. local drafting model (issues tab capture box)
 # llama-server from a portable llama.cpp build plus a small gguf, both gitignored. the cuda 13.x
 # asset is the one that has a blackwell (rtx 50) target; the 12.x asset silently lacks it. only
 # llama-server.exe and the dlls are kept, the other tools in the zip are dropped. -NoLlm skips
@@ -210,6 +202,21 @@ if ($running -and $Restart) {
 } else {
   Get-Process HudHelper -ErrorAction SilentlyContinue | Stop-Process -Force  # orphaned helper from a crashed companion
   if ($WantHost) { Stop-DesktopHost }  # and an orphaned desktop host
+}
+
+# ---------------------------------------------------------------- 3b. npm deps
+# after the stop in step 3: a running companion has its packages loaded and node-pty's native
+# files locked, so one that keeps running keeps its packages until -Restart
+$hasPackages = Test-Path (Join-Path $Companion 'node_modules\ws')
+$outdated = @(& $Node (Join-Path $Companion 'tools\outdated-packages.mjs') $Companion)
+if ($LASTEXITCODE -notin 0, 3) { throw 'Could not compare the installed packages with companion\package-lock.json (see the error above).' }
+if ($KeepCompanion -and $hasPackages -and $outdated) {
+  Write-Warning "Companion packages are out of date ($($outdated -join ', ')). They update on the next -Restart."
+} elseif ($outdated) {
+  Step 'Installing companion packages'
+  Push-Location $Companion
+  try { & (Join-Path $NodeDir 'npm.cmd') install --no-fund --no-audit; if ($LASTEXITCODE) { throw 'npm install failed' } }
+  finally { Pop-Location }
 }
 
 # ---------------------------------------------------------------- 4. native helper (keyboard relay, clipboard, media keys)

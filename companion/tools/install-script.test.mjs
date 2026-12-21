@@ -142,8 +142,8 @@ test('desktop mode without a built HudHost.exe is reported, not called done', ()
   assert.match(install, /if \(\$DesktopMode -and -not \(Test-Path \$hostExe\)\) \{[^}]*Write-Warning/);
 });
 
-test('README sets up desktop mode first and names both mode switches', () => {
-  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+test('the guide sets up desktop mode first and names both mode switches', () => {
+  const readme = fs.readFileSync(path.join(ROOT, 'docs', 'guide.md'), 'utf8');
   assert.match(readme, /install\.ps1 -DesktopHost/);
   assert.match(readme, /install\.ps1 -WallpaperEngine/);
   const desktop = readme.indexOf('### Desktop mode');

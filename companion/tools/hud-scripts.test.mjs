@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const install = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
-const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+const readme = fs.readFileSync(path.join(ROOT, 'docs', 'guide.md'), 'utf8');
 
 test('scripts/tests/hud-control.test.ps1 passes', { skip: process.platform !== 'win32' && 'windows only' }, () => {
   const r = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'scripts', 'tests', 'hud-control.test.ps1')], { encoding: 'utf8', timeout: 120000 });
@@ -36,7 +36,7 @@ test('install.ps1 creates data\\logs and points at it, never at data\\companion.
   assert.ok(!/data\\companion\.log/.test(install));
 });
 
-test('README has a "Logs and restarting" section naming the folder and the shortcuts', () => {
+test('the guide has a "Logs and restarting" section naming the folder and the shortcuts', () => {
   const at = readme.indexOf('## Logs and restarting');
   assert.ok(at >= 0, 'section exists');
   const section = readme.slice(at, readme.indexOf('\n## ', at + 5) > 0 ? readme.indexOf('\n## ', at + 5) : undefined);

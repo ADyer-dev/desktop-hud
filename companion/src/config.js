@@ -112,7 +112,7 @@ export const DEFAULTS = {
     anywhere: false, // false = the chord only works while the desktop is foreground (like ctrl+`)
     maxSeconds: 60,  // a take stops recording after this long, even if the chord is still held
     // nothing is downloaded for this: place a whisper.cpp release's whisper-server.exe (cuda
-    // build, with its dlls) and a ggml model yourself, see README "Voice notes"
+    // build, with its dlls) and a ggml model yourself, see docs/guide.md "Voice notes"
     server: 'runtime/whisper/whisper-server.exe', // relative to companion/
     model: 'models/ggml-small.en.bin',            // relative to companion/
     port: 17868,
