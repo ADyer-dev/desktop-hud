@@ -24,6 +24,15 @@ import WsClient, { WebSocketServer } from 'ws';
 const WebSocketClient = globalThis.WebSocket ?? WsClient;
 
 const WALLPAPER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'wallpaper');
+// install.ps1 copies these into the git-ignored wallpaper/vendor/. a fresh clone or ci has not run the
+// installer, so the harness serves the same files straight from node_modules when the copy is missing
+const XTERM = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'node_modules', '@xterm');
+const VENDOR = {
+  '/vendor/xterm.js': path.join(XTERM, 'xterm', 'lib', 'xterm.js'),
+  '/vendor/xterm.css': path.join(XTERM, 'xterm', 'css', 'xterm.css'),
+  '/vendor/addon-fit.js': path.join(XTERM, 'addon-fit', 'lib', 'addon-fit.js'),
+  '/vendor/addon-web-links.js': path.join(XTERM, 'addon-web-links', 'lib', 'addon-web-links.js'),
+};
 const TOKEN = 'harness';
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -113,8 +122,9 @@ export async function open({ state = {}, handlers = {}, viewport = { width: 1920
       res.end(`window.HUD_CONFIG = { port: ${server.address().port}, token: '${TOKEN}' };`);
       return;
     }
-    const file = path.resolve(WALLPAPER, '.' + rel);
-    if (!file.startsWith(WALLPAPER + path.sep)) { res.writeHead(404).end(); return; }
+    const vendored = path.resolve(WALLPAPER, '.' + rel);
+    const file = Object.hasOwn(VENDOR, rel) && !fs.existsSync(vendored) ? VENDOR[rel] : vendored;
+    if (file === vendored && !file.startsWith(WALLPAPER + path.sep)) { res.writeHead(404).end(); return; }
     fs.readFile(file, (err, body) => {
       if (err) { res.writeHead(404).end(); return; }
       res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream' });
