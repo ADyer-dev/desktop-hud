@@ -115,7 +115,7 @@ export const DEFAULTS = {
     anywhere: false, // false = the chord only works while the desktop is foreground (like ctrl+`)
     maxSeconds: 60,  // a take stops recording after this long, even if the chord is still held
     // nothing is downloaded for this: place a whisper.cpp release's whisper-server.exe (cuda
-    // build, with its dlls) and a ggml model yourself, see README "Voice notes"
+    // build, with its dlls) and a ggml model yourself, see docs/guide.md "Voice notes"
     server: 'runtime/whisper/whisper-server.exe', // relative to companion/
     model: 'models/ggml-small.en.bin',            // relative to companion/
     port: 17868,
@@ -133,11 +133,12 @@ export const DEFAULTS = {
   },
   desktopHost: {
     // desktop layer host (issue #1): HudHost.exe shows the HUD at the back of the desktop on one
-    // monitor, over the normal windows wallpaper and under every app window, without wallpaper
-    // engine. off by default: wallpaper engine stays the host. monitor: "primary", "secondary"
-    // (the single non-primary monitor) or a monitor's friendly name as windows shows it in
+    // monitor, over the normal windows wallpaper and under every app window. on by default;
+    // false = wallpaper engine shows the HUD instead (install.ps1 -WallpaperEngine sets it).
+    // scripts/host-mode.ps1 assumes the same default. monitor: "primary", "secondary" (the
+    // single non-primary monitor) or a monitor's friendly name as windows shows it in
     // settings, e.g. "MSI MP165 E6". a missing monitor falls back to the primary
-    enabled: false,
+    enabled: true,
     monitor: 'secondary',
   },
   backgrounds: {

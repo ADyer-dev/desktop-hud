@@ -13,8 +13,8 @@ test('the loopback audio feed is off by default: output capture starts only when
   assert.equal(DEFAULTS.audio.loopback, false);
 });
 
-test('desktop mode is off by default and aims at the single non-primary monitor', () => {
-  assert.deepEqual(DEFAULTS.desktopHost, { enabled: false, monitor: 'secondary' });
+test('desktop mode is on by default (no Wallpaper Engine needed) and aims at the single non-primary monitor', () => {
+  assert.deepEqual(DEFAULTS.desktopHost, { enabled: true, monitor: 'secondary' });
 });
 
 test('no background folder ships: config.json backgrounds.folder names one per machine', () => {
