@@ -81,7 +81,7 @@ export class Host {
    * Starts supervising: spawns HudHost.exe and keeps it running until stop().
    *
    * @remarks A missing HudHost.exe is logged once and nothing is spawned or retried; install.ps1
-   * builds it only when the desktop host is wanted (-DesktopHost or desktopHost.enabled).
+   * builds it unless Wallpaper Engine shows the HUD (desktopHost.enabled false).
    * @param {{port: number, token: string, monitor: string, pid: number}} config - sent to the host on stdin
    * @returns {void}
    * @example

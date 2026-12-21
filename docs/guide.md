@@ -5,7 +5,7 @@ Setup, every widget and setting, and operations. For what the project is and why
 ## Layout
 
 ```
-wallpaper/   the WE web wallpaper (HTML/CSS/JS, xterm.js)
+wallpaper/   the HUD page (HTML/CSS/JS, xterm.js), also a WE web wallpaper
 companion/   local Node service: PTYs, notifications, calendar, storage
   helper/    HudHelper.cs – native keyboard relay, clipboard, media sessions
              MediaSessionPicker.cs – which media session the HUD follows (pure, unit tested)
@@ -15,8 +15,8 @@ install.ps1  one-shot setup (idempotent – re-run after any change)
 
 ## Why there's a companion
 
-Wallpaper Engine sandboxes web wallpapers: no processes, no files, no clipboard,
-and **no keyboard input at all** (mouse only). The companion (`127.0.0.1:17865`)
+The HUD is a web page, so it cannot start processes or read files, and in Wallpaper Engine it
+gets **no keyboard input at all** (mouse only). The companion (`127.0.0.1:17865`)
 fills those gaps:
 
 | Widget | Source |
@@ -40,12 +40,81 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
 It downloads portable Node (into `companion/runtime`, nothing system-wide), installs
-packages, compiles the helper with Windows' built-in `csc.exe`, generates the token,
-copies the wallpaper to `wallpaper_engine\projects\myprojects\desktop-hud`, adds a
-Startup shortcut, and starts the companion. Flags: `-NoStartup`, `-NoStart`, `-Restart` (the
-only thing that ever stops a running companion, see *What survives an update*).
+packages, compiles the helper and the desktop host with Windows' built-in `csc.exe`, generates
+the token, adds a Startup shortcut, and starts the companion, which shows the HUD. Flags:
+`-NoStartup`, `-NoStart`, `-Restart` (the only thing that ever stops a running companion, see
+*What survives an update*).
 
-Then in Wallpaper Engine:
+Two programs can show the HUD, one at a time:
+
+| Mode | Shown by | Switch to it |
+|---|---|---|
+| Desktop mode (default) | `HudHost.exe`, built by the installer | `install.ps1 -DesktopHost -Restart` |
+| Wallpaper Engine mode | Wallpaper Engine (paid, on Steam) | `install.ps1 -WallpaperEngine -Restart` |
+
+The switch is saved as `desktopHost.enabled` in `companion/config.json`, so later runs need no
+flag. `-Restart` ends every terminal session.
+
+### Desktop mode (no Wallpaper Engine)
+
+`HudHost.exe` shows the HUD as a layer at the back of the desktop on one monitor: over the
+normal Windows wallpaper (slideshows keep working), under every app window, clickable and
+typeable. It uses the WebView2 runtime that ships with Windows 11 (Evergreen, updated by
+Microsoft). Pick its monitor in `companion/config.json`:
+
+```json
+{ "desktopHost": { "monitor": "DELL U2723QE" } }
+```
+
+`monitor` is `"primary"`, `"secondary"` (the default: the single non-primary monitor) or a monitor name
+exactly as Settings → System → Display shows it. A missing monitor falls back to the primary,
+and the HUD moves back when it returns.
+
+1. If Wallpaper Engine shows a Desktop HUD wallpaper, pick another one there (two HUDs fight
+   over the terminal size and the key relay; the companion log warns when both connect).
+2. Run `install.ps1` (add `-Restart` when a companion is already running). It downloads the
+   pinned WebView2 SDK (checked by SHA-256 and Microsoft's signature), runs the C# unit tests
+   and builds `HudHost.exe`. If `companion.log` says `host missing`, run `install.ps1 -DesktopHost`.
+3. The HUD covers the desktop icons on its monitor: hide them (right-click the desktop → View →
+   Show desktop icons) or delete them.
+4. To see the Windows wallpaper, turn off **Dark Girl background** in the HUD's Settings; a
+   theme, image or video you pick there paints over the wallpaper. The glass panels only blur
+   what the HUD paints itself, so for blurred panels give it a background folder (below).
+5. Audio reactivity needs `"audio": { "loopback": true }` in `companion/config.json`.
+
+**Background folder.** The HUD can shuffle the pictures (.jpg, .jpeg, .png, .webp) of one
+folder behind its panels: a random one, then another random one (never the same twice in a
+row) every *Background shuffle (minutes)*, with a 1.5 s crossfade (none when Windows asks for
+reduced motion). The Dark Girl scene, image and video stay off while a folder is set, and the
+shuffle pauses while the HUD is paused. Set the folder in Settings → **Background folder**, or
+give desktop mode a default in `companion/config.json` (a folder typed in Settings wins):
+
+```json
+"backgrounds": { "folder": "C:/Users/you/Pictures/backgrounds" }
+```
+
+The companion reads the folder from its own saved settings, never from the page, and serves
+only image files directly inside it (`/backgrounds/list`, `/backgrounds/image?name=`, both
+token-checked). A folder set only in Wallpaper Engine's own properties panel is not seen by the
+companion; set it in the HUD's Settings. A changed `backgrounds.folder` applies when the HUD
+next reconnects (reload it, or restart the companion).
+
+Right-click on empty HUD space opens the Windows desktop menu with **Display settings** and
+**Personalize** on top. It is the classic menu: *View*, *Sort by* and *Refresh* may be missing
+or grayed. The HUD pauses drawing (terminals keep running) while a window covers its monitor,
+the session is locked, or the display is off. Win+D shows it above the desktop; click it and
+type as usual.
+
+Troubleshooting: the host's output is in `companion/data/logs/hudhost.log` (see *Logs and
+restarting*); its exits and fatal errors are also in `companion.log` there. Microsoft
+Defender may flag `HudHost.exe`, a locally built exe that hosts a browser and shell menus;
+install.ps1 builds it from `companion/helper/*.cs`, so allow it there. `HudHost.exe
+--dwm-transparency` is the fallback transparency method if the page shows a black background.
+
+### Wallpaper Engine mode
+
+`install.ps1 -WallpaperEngine` copies the wallpaper to
+`wallpaper_engine\projects\myprojects\desktop-hud`. Then in Wallpaper Engine:
 
 1. **Installed** tab → pick **Desktop HUD**.
 2. Settings → **Performance** → *Other application focused / maximized*: **Keep running**
@@ -104,63 +173,6 @@ widget is otherwise read-only, and these links are
 secrets (anyone holding one can read that calendar); `config.json` is git-ignored. Other config
 sections still need a restart (`install.ps1 -Restart`, or `stop-companion.ps1` then
 `start-companion.vbs`).
-
-### Desktop mode (no Wallpaper Engine)
-
-`HudHost.exe` shows the HUD as a layer at the back of the desktop on one monitor: over the
-normal Windows wallpaper (slideshows keep working), under every app window, clickable and
-typeable. It uses the WebView2 runtime that ships with Windows 11 (Evergreen, updated by
-Microsoft). Off by default; turn it on in `companion/config.json`:
-
-```json
-{ "desktopHost": { "enabled": true, "monitor": "DELL U2723QE" } }
-```
-
-`monitor` is `"primary"`, `"secondary"` (the single non-primary monitor) or a monitor name
-exactly as Settings → System → Display shows it. A missing monitor falls back to the primary,
-and the HUD moves back when it returns.
-
-1. Unload the Desktop HUD wallpaper in Wallpaper Engine (two HUDs fight over the terminal size
-   and the key relay; the companion log warns when both connect).
-2. Run `install.ps1 -Restart` (this ends every terminal session). It downloads the pinned
-   WebView2 SDK (checked by SHA-256 and Microsoft's signature), runs the C# unit tests, builds
-   `HudHost.exe`, and skips the Wallpaper Engine sync while desktop mode is on. Without desktop
-   mode none of this runs; if `companion.log` says `host missing`, run `install.ps1 -DesktopHost`.
-3. The HUD covers the desktop icons on its monitor: hide them (right-click the desktop → View →
-   Show desktop icons) or delete them.
-4. To see the Windows wallpaper, turn off **Dark Girl background** in the HUD's Settings; a
-   theme, image or video you pick there paints over the wallpaper. The glass panels only blur
-   what the HUD paints itself, so for blurred panels give it a background folder (below).
-5. Audio reactivity needs `"audio": { "loopback": true }` in `companion/config.json`.
-
-**Background folder.** The HUD can shuffle the pictures (.jpg, .jpeg, .png, .webp) of one
-folder behind its panels: a random one, then another random one (never the same twice in a
-row) every *Background shuffle (minutes)*, with a 1.5 s crossfade (none when Windows asks for
-reduced motion). The Dark Girl scene, image and video stay off while a folder is set, and the
-shuffle pauses while the HUD is paused. Set the folder in Settings → **Background folder**, or
-give desktop mode a default in `companion/config.json` (a folder typed in Settings wins):
-
-```json
-"backgrounds": { "folder": "C:/Users/you/Pictures/backgrounds" }
-```
-
-The companion reads the folder from its own saved settings, never from the page, and serves
-only image files directly inside it (`/backgrounds/list`, `/backgrounds/image?name=`, both
-token-checked). A folder set only in Wallpaper Engine's own properties panel is not seen by the
-companion; set it in the HUD's Settings. A changed `backgrounds.folder` applies when the HUD
-next reconnects (reload it, or restart the companion).
-
-Right-click on empty HUD space opens the Windows desktop menu with **Display settings** and
-**Personalize** on top. It is the classic menu: *View*, *Sort by* and *Refresh* may be missing
-or grayed. The HUD pauses drawing (terminals keep running) while a window covers its monitor,
-the session is locked, or the display is off. Win+D shows it above the desktop; click it and
-type as usual.
-
-Troubleshooting: the host's output is in `companion/data/logs/hudhost.log` (see *Logs and
-restarting*); its exits and fatal errors are also in `companion.log` there. Microsoft
-Defender may flag `HudHost.exe`, a locally built exe that hosts a browser and shell menus;
-install.ps1 builds it from `companion/helper/*.cs`, so allow it there. `HudHost.exe
---dwm-transparency` is the fallback transparency method if the page shows a black background.
 
 ## Using it
 
@@ -537,8 +549,8 @@ touching anything. Self-tests: `scripts/tests/hud-control.test.ps1` (part of `np
 ## Development
 
 Open `http://127.0.0.1:17865/?token=<token>` in a browser (the install output prints it).
-Keyboard works natively there. Edit files in `wallpaper/`, then re-run `install.ps1 -NoStartup`
-to sync into Wallpaper Engine. Logs: `companion/data/logs/` (see *Logs and restarting*).
+Keyboard works natively there. Edit files in `wallpaper/`, then reload the page;
+in Wallpaper Engine mode re-run `install.ps1 -NoStartup` to sync them there. Logs: `companion/data/logs/` (see *Logs and restarting*).
 
 `npm test` in `companion/` runs the tests. The wallpaper ones load `wallpaper/` in headless
 Chrome (or Edge; `CHROME_PATH` picks one) against a fake companion socket, so they need no
@@ -551,4 +563,5 @@ scrolling in overflow boxes, no `<select>`), so check a change there before call
 ## Uninstall
 
 `stop-companion.ps1`, delete the *Desktop HUD companion* shortcut from
-`shell:startup`, and delete `wallpaper_engine\projects\myprojects\desktop-hud`.
+`shell:startup`, and, if you used Wallpaper Engine mode, delete
+`wallpaper_engine\projects\myprojects\desktop-hud`.

@@ -2,7 +2,7 @@
 
 [![test](https://github.com/ADyer-dev/desktop-hud/actions/workflows/test.yml/badge.svg)](https://github.com/ADyer-dev/desktop-hud/actions/workflows/test.yml)
 
-Turns the Windows desktop into a workspace: live terminals you can type in, a calendar, todos and notes, now playing, and your Windows notifications. Every panel is a window you can move and resize. It runs as a Wallpaper Engine web wallpaper or, without Wallpaper Engine, as a desktop layer of its own.
+Turns the Windows desktop into a workspace: live terminals you can type in, a calendar, todos and notes, now playing, and your Windows notifications. Every panel is a window you can move and resize. It runs on its own as a desktop layer, or as a Wallpaper Engine web wallpaper.
 
 ![The HUD with demo data: a terminal, clock, calendar, todos and now playing](docs/demo.png)
 
